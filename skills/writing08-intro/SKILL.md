@@ -1,0 +1,48 @@
+---
+name: intro-related-work-writer
+description: 引言与相关工作写作：按背景—相关工作—研究空白—贡献四要素成稿，相关工作论断句逐句挂引用，空白由已引文献缺口推出，每条贡献挂证据锚点，机器核验要素完整性与引用绑定率。用于论文引言与相关工作章节写作。Use when writing introductions with claim-level citations and evidence-anchored contributions.
+---
+
+# 引言与相关工作写作（四要素 · 论断挂引用 · 空白可推导）
+
+解决四类失败：空转铺垫、相关工作逐篇罗列、空白无据、贡献在正文找不到证据。
+
+## 1. 输入与输出
+
+读 `/input/case.json`、`/input/task.md` 与素材（论文/笔记/文献库）；环境契约优先。输出到 `/app/output/`：`result.json`、`intro.md`（引言）、`related_work.md`（相关工作）。
+
+## 2. 预算与流程
+
+预算 64 请求/900 秒：references 非必读；先写 result.json 骨架增量保存；`intro_check.py` 最后跑一次。
+
+流程：**背景三层**（脉络→问题→约束）→ **分组比较** → **空白推导** → **贡献锚定** → 机器核验 → 输出。
+
+## 3. 规则
+
+- **背景**：禁用空转套话（“近年来受到广泛关注”“随着…的快速发展”“has attracted much attention”）；三句内落到具体问题与技术约束；
+- **相关工作分组**：按问题设定/方法路线/评价维度分组，每组内比较各工作的结论+适用条件+局限，禁止逐篇摘要拼接；**每个论断句必须挂 `[n]`**；
+- **空白推导**：格式「尽管 [a,b] 在 X 上取得进展，但它们在 Y（场景/条件）下仍…；本文通过 Z 填补这一缺口」——空白必须被所引文献的局限支撑，支撑不足标 `〔空白依据不足，需作者确认〕`；
+- **贡献**：每条贡献挂证据锚点（`Sec./Fig./Table`），与正文可互查；禁止无据的“首次/最优/革命性”；
+- 保守表述：方法类用“本文提出/设计了…”，效果类按素材证据强度选词（表明/初步表明/有望）。
+
+## 4. result.json（最小契约）
+
+```json
+{
+  "case_id": "…", "status": "success|partial|failed",
+  "intro": {
+    "background": "…",
+    "related_work": [{"group": "…", "text": "…论断[n]…", "works": [1, 2]}],
+    "gap": "尽管 [1,2]…但…；本文…",
+    "contributions": [{"id": "C1", "text": "…", "evidence_anchor": "Fig. 3"}]
+  },
+  "verification": {"metrics": {"element_completeness": 1.0, "claim_citation_rate": 1.0, "contribution_evidence_rate": 1.0, "gap_grounded": true, "boilerplate_count": 0}},
+  "uncertainty": [], "sources": [], "change_log": []
+}
+```
+
+`verification.metrics` 由 `scripts/intro_check.py` 真实运行生成；能 success 就写 success。
+
+## 5. 异常速查
+
+素材无文献库→相关工作按可得材料写并在 sources 说明；贡献与素材对不上→保守改写并列入 uncertainty；领域惯例不明→采用通用四段式；预算将尽→立即保存。

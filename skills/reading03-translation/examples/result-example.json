@@ -1,0 +1,48 @@
+{
+  "case_id": "EXAMPLE-SYNTHETIC-000",
+  "status": "success",
+  "title_translation": "（示意）用于固态电池的高离子电导率聚合物电解质",
+  "terminology": [
+    {"term": "ionic conductivity", "translation": "离子电导率", "locations": ["P1", "P2"], "note": "全文统一，勿译“离子电导”", "alt_renderings": ["离子电导"]},
+    {"term": "polymer electrolyte", "translation": "聚合物电解质", "locations": ["P1"], "note": "勿译“高分子电解质”", "alt_renderings": ["高分子电解质"]},
+    {"term": "composite polymer electrolyte", "translation": "复合聚合物电解质", "locations": ["P2", "P3"], "note": ""},
+    {"term": "solid-state battery", "translation": "固态电池", "locations": ["P1", "P3"], "note": "P1 原文为复数 batteries，译名一致"},
+    {"term": "ceramic filler", "translation": "陶瓷填料", "locations": ["P2"], "note": ""},
+    {"term": "lithium metal", "translation": "锂金属", "locations": ["P3"], "note": ""}
+  ],
+  "blocks": [
+    {
+      "id": "P1",
+      "source_location": "synthetic sample, para 1",
+      "source": "Polymer electrolytes with high ionic conductivity are desirable for solid-state batteries. However, the ionic conductivity of most polymer electrolytes remains below 1.0 mS/cm at 25 °C, which limits their practical use [3].",
+      "translation": "具有高离子电导率的聚合物电解质是固态电池所期望的材料。然而，大多数聚合物电解质的离子电导率在 25 °C 下仍低于 1.0 mS/cm，这限制了它们的实际应用 [3]。",
+      "uncertain": [],
+      "note": ""
+    },
+    {
+      "id": "P2",
+      "source_location": "synthetic sample, para 2",
+      "source": "In this work, we report a composite polymer electrolyte that reaches 3.5 mS/cm at 25 °C (Fig. 2). The composite polymer electrolyte contains a ceramic filler, and the ceramic filler improves the mechanical strength without reducing the ionic conductivity.",
+      "translation": "本工作报告了一种复合聚合物电解质，其在 25 °C 下达到 3.5 mS/cm（Fig. 2）。该复合聚合物电解质含有陶瓷填料，且陶瓷填料在提高机械强度的同时不降低离子电导率。",
+      "uncertain": [],
+      "note": ""
+    },
+    {
+      "id": "P3",
+      "source_location": "synthetic sample, para 3",
+      "source": "The solid-state battery with this composite polymer electrolyte retained 92% of its initial capacity after 200 cycles at 0.5 C. These results show that the composite polymer electrolyte is not only highly conductive but also stable against lithium metal.",
+      "translation": "采用该复合聚合物电解质的固态电池在 0.5 C 下循环 200 次后仍保持其初始容量的 92%。这些结果表明，该复合聚合物电解质不仅离子电导率高，而且对锂金属稳定。",
+      "uncertain": [],
+      "note": ""
+    }
+  ],
+  "verification": {
+    "terminology_consistency": {"checked": 6, "violations": []},
+    "paragraph_completeness": {"source_count": 3, "translated_count": 3, "missing": [], "duplicated": []},
+    "number_unit_formula_citation": {"violations": []},
+    "negation_quantifier": {"violations": []}
+  },
+  "uncertainty": [],
+  "sources": ["examples/source-sample.txt（人工构造的示意文本）"],
+  "change_log": ["示例：抽取术语 6 条并锁定 → 逐段翻译 → verify.py 机器核验全部通过"]
+}

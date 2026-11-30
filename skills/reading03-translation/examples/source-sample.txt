@@ -1,0 +1,7 @@
+# SYNTHETIC SAMPLE — 人工构造的示意文本，仅用于演示本 Skill 的工作流与脚本，非真实论文、非正式案例。
+
+Polymer electrolytes with high ionic conductivity are desirable for solid-state batteries. However, the ionic conductivity of most polymer electrolytes remains below 1.0 mS/cm at 25 °C, which limits their practical use [3].
+
+In this work, we report a composite polymer electrolyte that reaches 3.5 mS/cm at 25 °C (Fig. 2). The composite polymer electrolyte contains a ceramic filler, and the ceramic filler improves the mechanical strength without reducing the ionic conductivity.
+
+The solid-state battery with this composite polymer electrolyte retained 92% of its initial capacity after 200 cycles at 0.5 C. These results show that the composite polymer electrolyte is not only highly conductive but also stable against lithium metal.
