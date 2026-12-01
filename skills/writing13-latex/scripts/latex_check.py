@@ -124,22 +124,90 @@ def check(result):
         "tex_file_count": len(tex_files),
         "violation_count": len(report["violations"]),
     }
+
+    # 证据回查：quote 必须逐字存在于源文件或编译日志
+    corpus = re.sub(r"\s+", " ", "\n".join(
+        [t.get("content", "") for t in tex_files]
+        + [str(result.get("build_log_excerpt") or (result.get("build") or {}).get("log_excerpt") or "")]))
+    ev = result.get("evidence")
+    if isinstance(ev, list) and ev:
+        hit = 0
+        for e in ev:
+            q = re.sub(r"\s+", " ", str(e.get("quote", "")).strip())
+            f = e.get("file", "?")
+            if not q:
+                report["violations"].append(f"evidence[{f}] 缺 quote，结论不可回查")
+            elif q in corpus:
+                hit += 1
+            else:
+                report["violations"].append(f"evidence[{f}] quote 未在源文件/日志中逐字命中：{q[:60]}")
+        report["metrics"]["evidence_quote_hit_rate"] = round(hit / len(ev), 4)
+
+    # 状态语义：complete 必须由校验结果支撑
+    cs = result.get("case_status")
+    if cs:
+        consistent = True
+        if cs == "complete":
+            if result.get("missing_information"):
+                report["violations"].append("case_status=complete 但 missing_information 非空，状态自相矛盾"); consistent = False
+            if (result.get("build") or {}).get("status") != "success":
+                report["violations"].append("case_status=complete 但 build.status 非 success"); consistent = False
+            if report["violations"]:
+                report["violations"].append(f"case_status=complete 但静态核验已有违规 {len(report['violations'])} 项"); consistent = False
+        if cs in ("incomplete", "blocked") and not (result.get("missing_information") or result.get("uncertainty")):
+            report["violations"].append(f"case_status={cs} 但未在 missing_information/uncertainty 说明原因"); consistent = False
+        report["metrics"]["status_consistent"] = consistent
+
+    report["metrics"]["violation_count"] = len(report["violations"])
     return report
+
+
+def load_tex_dir(root):
+    """直接读取目录下的 .tex/.bib 源文件，构造与 result.json 等价的检查输入。
+
+    用途：在写出 .tex 之后、组装 result.json 之前就能做静态核查，
+    避免「核查需要 result.json，而 result.json 又依赖核查结果」的循环依赖。
+    """
+    import os
+    import re as _re
+    tex_files, bib_entries = [], []
+    for dp, _, fns in os.walk(root):
+        for fn in sorted(fns):
+            p = os.path.join(dp, fn)
+            rel = os.path.relpath(p, root)
+            if fn.endswith(".tex"):
+                tex_files.append({"path": rel, "content": open(p, encoding="utf-8", errors="replace").read()})
+            elif fn.endswith(".bib"):
+                content = open(p, encoding="utf-8", errors="replace").read()
+                for m in _re.finditer(r"@(\w+)\s*\{\s*([^,\s]+)", content):
+                    bib_entries.append({"key": m.group(2), "type": m.group(1), "fields": {}})
+    return {"tex_files": tex_files, "bib_entries": bib_entries}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--result", default="/app/output/result.json")
+    ap.add_argument("--tex-dir", default=None, help="直接检查该目录下的 .tex/.bib 源文件，优先于 --result")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
-    try:
-        with open(args.result, encoding="utf-8") as f:
-            result = json.load(f)
-    except FileNotFoundError:
-        print(json.dumps({"error": f"result.json 不存在：{args.result}"}, ensure_ascii=False, indent=2)); sys.exit(2)
-    except json.JSONDecodeError as e:
-        print(json.dumps({"error": f"result.json 解析失败：{e}"}, ensure_ascii=False, indent=2)); sys.exit(3)
-    out = json.dumps(check(result), ensure_ascii=False, indent=2)
+    if args.tex_dir:
+        result = load_tex_dir(args.tex_dir)
+        if not result["tex_files"]:
+            print(json.dumps({"error": f"{args.tex_dir} 下未找到 .tex 文件"}, ensure_ascii=False, indent=2))
+            sys.exit(2)
+    else:
+        try:
+            with open(args.result, encoding="utf-8") as f:
+                result = json.load(f)
+        except FileNotFoundError:
+            print(json.dumps({"error": f"result.json 不存在：{args.result}"}, ensure_ascii=False, indent=2)); sys.exit(2)
+        except json.JSONDecodeError as e:
+            print(json.dumps({"error": f"result.json 解析失败：{e}"}, ensure_ascii=False, indent=2)); sys.exit(3)
+    report = check(result)
+    _v = report.get("violations", [])
+    if len(_v) > 10:
+        report["violations"] = _v[:10] + [f"…… 其余 {len(_v) - 10} 条省略（控制输出长度；--out 可保存完整报告）"]
+    out = json.dumps(report, ensure_ascii=False, indent=2)
     print(out)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:

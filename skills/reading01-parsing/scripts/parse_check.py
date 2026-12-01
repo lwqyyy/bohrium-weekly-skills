@@ -85,7 +85,82 @@ def check(result):
         "block_count": len(blocks),
         "violation_count": len(report["violations"]),
     }
+    ev_metrics, ev_checks = evidence_status(result, report["violations"], source_text)
+    report["metrics"].update(ev_metrics)
+    report["metrics"]["violation_count"] = len(report["violations"])
+    if ev_checks:
+        report["validation"] = ev_checks
     return report
+
+
+NUM = r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?%?"
+
+
+def evidence_status(result, violations, source_text):
+    """证据可回查 + 状态自洽（字段不存在时不判违规，保持向后兼容）。"""
+    metrics, checks = {}, []
+    corpus = norm(source_text)
+    if not corpus:
+        corpus = norm(" ".join(b.get("text", "") for b in result.get("blocks") or []))
+
+    evidence = result.get("evidence")
+    if isinstance(evidence, list) and evidence:
+        hit, num_ok, num_total = 0, 0, 0
+        for e in evidence:
+            field = str(e.get("field", "?"))
+            quote = norm(e.get("quote", ""))
+            if not quote:
+                violations.append(f"evidence[{field}] 缺 quote，答案不可回查")
+                continue
+            if quote in corpus:
+                hit += 1
+            else:
+                violations.append(f"evidence[{field}] quote 未在原文逐字命中：{quote[:60]}")
+            page = e.get("page")
+            pages = (result.get("parse") or {}).get("pages")
+            if page is not None and pages and not (1 <= int(page) <= int(pages)):
+                violations.append(f"evidence[{field}] 页码 {page} 超出文档页数 {pages}")
+            value = result.get(field)
+            if value is not None:
+                text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                for n in re.findall(NUM, text):
+                    num_total += 1
+                    if n in quote:
+                        num_ok += 1
+                    else:
+                        violations.append(f"evidence[{field}] 答案数字 {n} 未出现在其 quote 中")
+        metrics["evidence_quote_hit_rate"] = round(hit / len(evidence), 4)
+        metrics["number_trace_rate"] = round(num_ok / num_total, 4) if num_total else None
+        checks.append({"name": "quote_verbatim", "pass": hit == len(evidence)})
+        checks.append({"name": "number_traceable", "pass": num_ok == num_total})
+
+    ds = result.get("document_structure")
+    if isinstance(ds, dict):
+        keys = ["title", "authors", "abstract", "sections", "figures", "tables", "equations", "references"]
+        present = [k for k in keys if ds.get(k)]
+        metrics["document_structure_coverage"] = round(len(present) / len(keys), 4)
+        checks.append({"name": "document_structure", "pass": len(present) == len(keys)})
+
+    case_status = result.get("case_status")
+    if case_status:
+        missing = result.get("missing_information") or []
+        consistent = True
+        if case_status == "complete":
+            if missing:
+                violations.append("case_status=complete 但 missing_information 非空，状态自相矛盾")
+                consistent = False
+            if not evidence:
+                violations.append("case_status=complete 但没有任何 evidence，完成状态缺乏证据支撑")
+                consistent = False
+        if case_status in ("incomplete", "blocked") and not missing and not (result.get("uncertainty") or []):
+            violations.append(f"case_status={case_status} 但未在 missing_information/uncertainty 说明原因")
+            consistent = False
+        if not (result.get("parse") or {}).get("status"):
+            violations.append("缺 parse.status：解析状态与合同完成状态必须分开记录")
+            consistent = False
+        metrics["status_consistent"] = consistent
+        checks.append({"name": "status_consistency", "pass": consistent})
+    return metrics, checks
 
 
 def main():
@@ -100,7 +175,11 @@ def main():
         print(json.dumps({"error": f"result.json 不存在：{args.result}"}, ensure_ascii=False, indent=2)); sys.exit(2)
     except json.JSONDecodeError as e:
         print(json.dumps({"error": f"result.json 解析失败：{e}"}, ensure_ascii=False, indent=2)); sys.exit(3)
-    out = json.dumps(check(result), ensure_ascii=False, indent=2)
+    report = check(result)
+    _v = report.get("violations", [])
+    if len(_v) > 10:
+        report["violations"] = _v[:10] + [f"…… 其余 {len(_v) - 10} 条省略（控制输出长度；--out 可保存完整报告）"]
+    out = json.dumps(report, ensure_ascii=False, indent=2)
     print(out)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
