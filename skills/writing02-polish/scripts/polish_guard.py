@@ -158,5 +158,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"pairs": [{"id": "S1", "original": "The results may reach 3.5 mS/cm [3].", "polished": "The results may achieve 3.5 mS/cm [3].", "type": ["style"], "reason": "用词"}], "terminology": []}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

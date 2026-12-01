@@ -41,3 +41,7 @@ python3 scripts/cite_check.py --result /app/output/result.json
 | `violation_count` | 4 | 0 | -4 |
 
 改善 5 项 · 退步 0 项。
+
+## 版本
+
+- **v4**：精简版 + 平台 API 通道提交（bundle 平台可见）。

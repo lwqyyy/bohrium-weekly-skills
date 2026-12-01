@@ -90,5 +90,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"source_text": "the cell retained 92% after 200 cycles", "paper_sections": ["Introduction"], "section_notes": [{"section": "Introduction", "summary": "动机", "anchors": [{"page": 1}]}], "cards": [{"field": "research_question", "content": "问题", "anchor": {"section": "Introduction", "page": 1}}, {"field": "data", "content": "数据", "anchor": {"page": 1}}, {"field": "methods", "content": "方法", "anchor": {"page": 2}}, {"field": "findings", "content": "保持 92%", "anchor": {"page": 3}}, {"field": "limitations", "content": "局限", "anchor": {"page": 4}}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

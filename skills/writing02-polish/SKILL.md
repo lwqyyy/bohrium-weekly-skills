@@ -7,6 +7,8 @@ description: 学术语言润色（保守修订型）：在不改变作者科学�
 
 解决四类失败：限定强度被改（may→demonstrates）、顺手改数字/引用、整段重写无痕迹、术语漂移。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/polish_guard.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md` 与待润色文本；环境契约优先。输出到 `/app/output/`：`result.json`、`polished.md`（成稿）、`edit_log.md`（逐句修改日志）。

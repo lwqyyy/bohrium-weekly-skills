@@ -143,5 +143,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"manuscript_text": "固态电解质被广泛研究[1]。", "references": [{"id": 1, "title": "Solid electrolytes", "authors": ["Li, X."], "year": 2021, "doi": "10.1000/xyz"}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

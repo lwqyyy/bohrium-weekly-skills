@@ -7,6 +7,8 @@ description: 文献总结与结构化笔记：按论文原有章节提炼目的�
 
 解决四类失败：通用模板摘要、前提条件丢失、无锚点无法回查、数字与原文不符。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/notes_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md` 与论文（PDF 用环境 pdf-text-tool 提取）；环境契约优先。输出到 `/app/output/`：`result.json`、`notes.md`（章节对齐笔记）、`cards.md`（字段卡片）。

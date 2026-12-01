@@ -7,6 +7,8 @@ description: 方法与实验章节写作：把散落的实验记录、配置与�
 
 解决四类失败：只留主干漏复现要素、数值无源、条件串台、缺口含糊带过。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/methods_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md` 与实验材料（配置/日志/记录）；环境契约优先。输出到 `/app/output/`：`result.json`、`methods.md`（章节成稿）、`parameters.md`（参数溯源表）、`questions.md`（缺口追问清单）。

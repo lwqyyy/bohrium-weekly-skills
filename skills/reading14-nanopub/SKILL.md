@@ -7,6 +7,8 @@ description: Nanopublication 构建：把论文段落拆成可独立判断真假
 
 解决四类失败：整段塞进一条断言、证据只有笼统出处、谓词随意方向错、来源元数据不全。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/nanopub_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md` 与论文；环境契约优先。输出到 `/app/output/`：`result.json`（断言集合）、`nanopubs.md`（断言—证据—来源对照）。

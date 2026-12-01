@@ -7,6 +7,8 @@ description: 术语表驱动的科研文献双语翻译：先锁定术语统一�
 
 把英文科研论文译成中文，解决四类高频失败：术语前后不一、跨页漏段错位、数字/编号翻错、存疑含混带过。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/verify.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md` 确认案例与翻译范围；若环境有 execution-contract / interface-example，以其输出契约为准。

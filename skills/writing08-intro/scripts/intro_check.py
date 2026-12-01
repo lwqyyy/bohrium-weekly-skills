@@ -114,5 +114,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"intro": {"background": "界面阻抗是瓶颈[1]。", "related_work": [{"group": "路线A", "text": "[1] 报道了改性方法，适用于高温工况。", "works": [1]}], "gap": "尽管 [1] 改善了电导率，其室温稳定性仍未解决；本文填补。", "contributions": [{"id": "C1", "text": "梯度结构", "evidence_anchor": "Fig.2"}]}}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

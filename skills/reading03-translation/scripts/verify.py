@@ -251,5 +251,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"blocks": [{"id": "P1", "source": "The ionic conductivity reaches 3.5 mS/cm [3].", "translation": "离子电导率达到 3.5 mS/cm [3]。"}], "terminology": [{"term": "ionic conductivity", "translation": "离子电导率", "alt_renderings": []}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

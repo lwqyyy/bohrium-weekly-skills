@@ -85,5 +85,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"sections": {"steps": "步骤1 制备。", "setup": "A100, pytorch 2.1, seed 42", "parameters_text": "学习率 3e-4", "dataset": "DatasetX v2, 8:1:1", "baselines": "B1 同预算", "reproducibility": "commit abc; cuda 12; python train.py --seed 42; 数据集 v2"}, "parameters": [{"name": "lr", "value": "3e-4", "unit": "", "scope": "optimizer", "source": "config.yaml", "location": "S2"}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

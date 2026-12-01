@@ -96,5 +96,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"assertions": [{"id": "A1", "subject": "CPE", "predicate": "hasProperty", "object": "ionic conductivity of 3.5 mS/cm", "qualifiers": {"T": "25 °C"}, "evidence": {"text": "reaches an ionic conductivity of 3.5 mS/cm at 25 °C", "location": {"page": 4, "para": "P9"}, "evidence_type": "direct"}, "provenance": {"paper_id": "p1", "title": "X", "authors": ["Li"], "year": 2023}, "confidence": "high", "confidence_basis": "原文"}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

@@ -146,5 +146,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"tex_files": [{"path": "main.tex", "content": "\\documentclass{article}\n\\begin{document}\n见 \\ref{eq:e} 与 \\cite{a1}。\n\\begin{equation} E=mc^2 \\label{eq:e} \\end{equation}\n\\end{document}"}], "bib_entries": [{"key": "a1", "type": "article", "fields": {}}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

@@ -16,6 +16,8 @@ description: 文献知识图谱构建：从论文集合抽取真实出现的实�
 
 核心方法：**证据驱动抽取 + 受控类型词表 + 可解释别名归一 + 节点/边全证据绑定 + 机器校验**。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/kg_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 2. 输入与输出
 
 **输入**：`/input/case.json`、`/input/task.md`、论文集合（案例指明）。环境契约文件先读。

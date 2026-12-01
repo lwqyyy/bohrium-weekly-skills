@@ -7,6 +7,8 @@ description: 参考文献与引用管理：把引用精确定位到论断句，�
 
 解决四类失败：引用挂在段尾而非论断句、增删后编号不重排、同文献多条重复、编造或错配条目。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/cite_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md`、手稿与文献库；环境契约优先。输出到 `/app/output/`：`result.json`、`manuscript_fixed.md`（修订稿）、`references.md`（整理后文献表）、`citation_report.md`（修改清单）。

@@ -129,5 +129,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"entities": [{"id": "E1", "name": "CPE", "type": "material", "aliases": [], "evidence": [{"paper_id": "p1", "location": {"page": 1, "para": "P2"}, "snippet": "CPE"}]}, {"id": "E2", "name": "PEO", "type": "material", "aliases": [], "evidence": [{"paper_id": "p1", "location": {"page": 1, "para": "P3"}, "snippet": "PEO"}]}], "relations": [{"subject": "E1", "predicate": "outperforms", "object": "E2", "qualifiers": {}, "evidence": [{"paper_id": "p1", "location": {"page": 4, "para": "P9"}, "snippet": "CPE outperforms PEO"}], "evidence_strength": "direct"}], "queries": [{"question": "q1", "answer_entity_ids": ["E1"], "answer_relation_ids": [0], "evidence": ["p1"]}, {"question": "q2", "answer_entity_ids": ["E2"], "answer_relation_ids": [], "evidence": []}, {"question": "q3", "answer_entity_ids": [], "answer_relation_ids": [], "evidence": []}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

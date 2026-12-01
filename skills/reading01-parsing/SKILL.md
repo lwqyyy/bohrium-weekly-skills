@@ -7,15 +7,15 @@ description: 科研 PDF 文档解析：按版面结构提取标题、作者、�
 
 解决四类失败：漏段混页眉、双栏串序、结构压平、读不出就猜字。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/parse_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md` 与 PDF（用环境 pdf-text-tool 提取文字层，无文字层用 ocr-tool）；环境契约优先。输出到 `/app/output/`：`result.json`、`document.md`（按阅读顺序的全文）。
 
 ## 2. 预算与流程（本题关键：先保完成）
 
-预算 64 请求/900 秒：references 非必读；**开工先写 result.json 骨架**（case_id、status、空 blocks），逐页增量保存；`parse_check.py` 最后跑一次。
-
-流程：**提取文字层** → **版面分块**（剔除页眉/页脚/页码/水印，记入 sources）→ **阅读顺序还原** → **结构识别** → **逐块锚定** → 机器核验 → 输出。
+预算 64 请求/900 秒：**分块机械工作交给脚本，Agent 只做语义审核**。references 非必读；**开工先跑 `python3 scripts/chunk_pdf.py <论文.pdf> --out /app/work/blocks_draft.json`**（无 pdftotext 时用 pdf-text-tool 出文字层再 `--text` 喂入；脚本已按同口径生成 source_text，块带页码/order/类型，含 agent_todo 清单）→ **只审核不改写**：填 document 五要素、修正 heading/caption 误判、双栏页核对块顺序、合并被拆散的表格 → 逐页增量写 result.json 骨架并保存 → 最后跑 `parse_check.py` 一次。
 
 ## 3. 规则
 

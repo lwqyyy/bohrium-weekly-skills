@@ -107,5 +107,12 @@ def main():
             f.write(out + "\n")
 
 
+_SELFTEST_RESULT = {"source_text": "1 Introduction We study X. References [1] Smith 2020", "document": {"title": "T", "authors": ["A"], "abstract": "abs"}, "blocks": [{"id": "B1", "type": "heading", "page": 1, "order": 1, "section": "1", "text": "1 Introduction"}, {"id": "B2", "type": "paragraph", "page": 1, "order": 2, "section": "1", "text": "We study X."}, {"id": "B3", "type": "reference_entry", "page": 2, "order": 3, "section": "R", "text": "[1] Smith 2020"}]}
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _r = check(_SELFTEST_RESULT)
+        _v = _r.get("violations", [])
+        print("SELF-TEST PASS (0 violations)" if not _v else "SELF-TEST FAIL: " + json.dumps(_v[:5], ensure_ascii=False))
+        sys.exit(0 if not _v else 1)
     main()

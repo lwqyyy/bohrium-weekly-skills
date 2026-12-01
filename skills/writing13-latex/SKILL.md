@@ -16,6 +16,8 @@ LaTeX 源码写作、模板迁移与编译修复。解决基础 Agent 的高频�
 
 核心方法：**先静态核查后编译 + 错误分类定位 + 引用/标签机器核验 + 可重复构建记录**。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/latex_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 2. 输入与输出
 
 **输入**：`/input/case.json`、`/input/task.md`、稿件与模板（案例指明）。环境提供 `latex-compiler` 工具；环境契约文件先读。

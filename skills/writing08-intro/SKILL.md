@@ -7,6 +7,8 @@ description: 引言与相关工作写作：按背景—相关工作—研究空�
 
 解决四类失败：空转铺垫、相关工作逐篇罗列、空白无据、贡献在正文找不到证据。
 
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/intro_check.py --result /app/output/result.json` (sanity check: `--self-test`).
+
 ## 1. 输入与输出
 
 读 `/input/case.json`、`/input/task.md` 与素材（论文/笔记/文献库）；环境契约优先。输出到 `/app/output/`：`result.json`、`intro.md`（引言）、`related_work.md`（相关工作）。
