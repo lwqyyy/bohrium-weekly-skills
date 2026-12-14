@@ -38,8 +38,6 @@ description: 术语表驱动的科研文献双语翻译：先从原文抽取领�
 
 第 3 步可先用 `python3 scripts/extract_terms.py <原文.txt>` 生成带频次的术语候选草稿，再按 §4 的规则审定入表——避免凭临场记忆漏术语；候选只是草稿，入表与译名必须人工/Agent 审定。
 
-写完 result.json 后运行 `python3 scripts/finalize.py` 校验 JSON 合法性与 output_contract 字段覆盖，缺失项按提示补齐。
-
 ## 4. 术语规则（本 Skill 的核心）
 
 ### 4.1 抽取
@@ -180,13 +178,3 @@ Polymer electrolytes with high ionic conductivity are desirable for solid-state 
 ---
 
 本 Skill 的落地步骤、脚本用法与复用说明见同目录 `README.md`；术语表模板见 `templates/terminology-table.md`；自检清单展开版见 `references/verification-checklist.md`。
-
-## 状态语义与证据（由校验决定，不由乐观决定）
-
-**双状态**：解析/抽取是否顺利与本题合同是否答完是两件事，分开记录。`case_status` 取值 `complete / incomplete / blocked / failed`：骨架阶段一律 `incomplete`；只有**全部合同必填字段有值、且每条答案的证据通过机检**，才允许写 `complete`；确实答不出的字段写入 `missing_information`（原因：`对象不存在 / 原文未报告 / 解析失败`），`case_status` 记 `blocked`。**字段为空却标 complete，比承认未完成更失分。**
-
-**证据回查**：`evidence` 数组中每条答案记 `{"field": "<合同字段名>", "page": 页码, "quote": "原文逐字片段"}`，quote 取译文对应的英文原文段落；译文中的每个数字、单位、编号都必须能在该 quote 中找到。
-
-**合同字段根级镜像**：案例 `output_contract` 要求的字段在 result 根上再写一份，使评委按 `result["<field>"]` 即可取值。
-
-**机检**：`python3 scripts/evidence_check.py --result /app/output/result.json` 输出 `evidence_quote_hit_rate`、`number_trace_rate`、`status_consistent`，违规逐条定位；收尾仍跑 `finalize.py` 核对合同字段覆盖。

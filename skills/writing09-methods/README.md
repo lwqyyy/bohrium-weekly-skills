@@ -36,3 +36,9 @@ python3 scripts/methods_check.py --result /app/output/result.json
 | `violation_count` | 4 | 0 | -4 |
 
 改善 5 项 · 退步 0 项。
+
+<!-- 打包版本 2026-12-02 第 1 次重复抽样：Skill 内容与脚本同最佳包 -->
+
+<!-- 打包版本 2026-12-02 第 2 次重复抽样：Skill 内容与脚本同最佳包 -->
+
+<!-- 打包版本 2026-12-02 第 3 次重复抽样：Skill 内容与脚本同最佳包 -->

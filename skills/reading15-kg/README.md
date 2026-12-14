@@ -42,3 +42,9 @@ python3 scripts/kg_check.py --result /app/output/result.json
 
 - **v3**：执行要点 + compare_reports.py 增益对照。
 - **v4**：`kg_check.py` 新增 `strength_compliance_rate`（evidence_strength 必须 direct|indirect，非法值判违规并定位到边）与 `isolated_nodes`（孤立节点提示关系抽取遗漏，进 suspects 并要求在 uncertainty 说明）；SKILL.md 同步 §4.5 连通性与证据强度自检。
+
+<!-- 打包版本 2026-12-02 第 1 次重复抽样：Skill 内容与脚本同最佳包 -->
+
+<!-- 打包版本 2026-12-02 第 2 次重复抽样：Skill 内容与脚本同最佳包 -->
+
+<!-- 打包版本 2026-12-02 第 3 次重复抽样：Skill 内容与脚本同最佳包 -->

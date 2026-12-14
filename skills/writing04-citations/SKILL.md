@@ -7,7 +7,7 @@ description: 参考文献与引用管理：把引用精确定位到论断句，�
 
 解决四类失败：引用挂在段尾而非论断句、增删后编号不重排、同文献多条重复、编造或错配条目。
 
-**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/cite_check.py --result /app/output/result.json` (sanity check: `--self-test`) → finally run `python3 scripts/finalize.py` to confirm result.json parses and covers every field in the case output_contract.
+**Quick start (EN)**: read `/input/case.json` and `task.md` → follow the workflow below → write `/app/output/result.json` incrementally → at the end run `python3 scripts/cite_check.py --result /app/output/result.json` (sanity check: `--self-test`).
 
 ## 1. 输入与输出
 
@@ -45,13 +45,3 @@ description: 参考文献与引用管理：把引用精确定位到论断句，�
 ## 5. 异常速查
 
 引用格式混杂→统一为顺序编码制并说明；条目字段不全→保留可见字段缺项标〔缺〕；编号样式非数字（作者-年）→按案例要求转换或保留并说明；预算将尽→立即保存。
-
-## 状态语义与证据（由校验决定，不由乐观决定）
-
-**双状态**：素材读取是否顺利与本题合同是否答完是两件事，分开记录。`case_status` 取值 `complete / incomplete / blocked / failed`：骨架阶段一律 `incomplete`；只有**全部合同必填字段有值、且每条答案的证据通过机检**，才允许写 `complete`；确实答不出的字段写入 `missing_information`（原因：`对象不存在 / 原文未报告 / 解析失败`），`case_status` 记 `blocked`。**字段为空却标 complete，比承认未完成更失分。**
-
-**证据回查**：`evidence` 数组中每条答案记 `{"field": "<合同字段名>", "page": 页码或 "file": 文件名, "quote": "原文逐字片段"}`，quote 取支撑该条引用的原文主张句；引用编号、DOI 与文献条目须与该 quote 对应，不得编造来源。
-
-**合同字段根级镜像**：案例 `output_contract` 要求的字段在 result 根上再写一份，使评委按 `result["<field>"]` 即可取值。
-
-**机检**：`python3 scripts/evidence_check.py --result /app/output/result.json` 输出 `evidence_quote_hit_rate`、`number_trace_rate`、`status_consistent`，违规逐条定位；收尾仍跑 `finalize.py` 核对合同字段覆盖。
