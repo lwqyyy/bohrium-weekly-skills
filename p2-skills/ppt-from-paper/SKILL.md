@@ -3,9 +3,9 @@ name: paper-to-academic-slides
 description: 论文转学术 PPT：先冻结页级金标准和论文证据，再在目标模板中生成可编辑 pptx，图表真实来自论文，生成后回读关键数字并用真实渲染逐页检查，交付页级证据、演讲备注与导出件。Use when converting a research paper into an editable narrative slide deck with page-level gold standards, source-faithful figures, speaker notes and verified rendered exports.
 ---
 
-# 论文转学术 PPT（页级金标准 · 图表真实 · 渲染后验收）
+# 论文转学术 PPT（计划驱动构建 · 原页证据回查 · 真实渲染验收）
 
-**Quick start (EN)**: read `/input/case.json` + `task.md` → extract the storyline and physical-page evidence → freeze `slide_plan.json` → build the deck inside the supplied template → read back slide text and render the actual export → run `ppt_check.py` + `finalize.py`.
+**Quick start (EN)**: read `/input/case.json` + `task.md` → `deck.py inspect` the template and `extract` paper pages → freeze `slide_plan.json` → `deck.py build` the editable deck → `deck.py render` with real LibreOffice/soffice → inspect every rendered page → run `ppt_check.py` + `finalize.py`.
 
 ## 1. 原则
 
@@ -13,14 +13,14 @@ description: 论文转学术 PPT：先冻结页级金标准和论文证据，再
 
 ## 2. Workflow
 
-1. **读契约**：确认 `output_contract`、页数/上限、模板、语言、受众和导出要求；文件名与字段以案例为准。
-2. **抽主线与证据**：按论文物理页、章节、图表定位问题、方法、结果、限制和结论；核对正文、图注、表注与附录，不只读摘要。
-3. **冻结 `slide_plan.json`**：每页记录 `title / claim / role / expected_text / values / evidence / figure_source / notes`。证据精确到物理页、章节、图表与子图；values 保留原文数字串与单位。
-4. **模板内生成**：使用真实母版、版式和占位符，保留主题字体、配色和页脚；正文只放最短必要解释与紧邻证据，避免溢出。
-5. **图表处理**：从论文对应页真实提取或裁剪，保留轴、图例、单位、标尺和子图字母，注明原图号与裁剪范围。无法提取时使用可核正文和精确引用并说明损失，不生成替代假图。
-6. **写演讲备注**：说明读图路径、结论成立条件、易误读点、可能提问与转场，不复述页面文字。
-7. **回读与真实渲染**：从 pptx 回读每页文本，对照 expected values；用环境真实可用的转换器导出 PDF，并逐页渲染检查页数、页序、字体替换、溢出、裁切、遮挡和母版继承。无转换器时明确标“渲染未验证”，不使用模拟截图。
-8. **交付**：保存可编辑 pptx、真实导出件、slide_plan、源文件与版本记录；`result.json` 按契约填写，`ppt_check.py` 与 `finalize.py` 核验。
+1. **读契约与模板**：确认 `output_contract`、页数/上限、语言、受众和导出要求。运行 `python scripts/deck.py inspect /input/template.pptx`，读取真实尺寸、版式、占位符和已有对象；文件名以案例为准。
+2. **抽取论文物理页**：`python scripts/deck.py extract paper.pdf /app/work/pages.json`，按章节、图表和附录定位问题、方法、结果、限制和结论，不只读摘要。
+3. **冻结 `slide_plan.json`**：声明 `base / sources / count / budget_seconds`；每页记录 `title / claim / role / layout或layout_name / seconds / bullets或fill / values / evidence / notes`。每条 evidence 含 `src / page / loc / quote / values`，quote 为该物理页逐字短句。
+4. **实际构建**：`python scripts/deck.py build slide_plan.json /app/output`。`deck.py` 使用真实母版和占位符生成可编辑 pptx，保留主题与页脚；构建前回查 quote 和关键值所在论文页，构建后回读页面文本和备注。缺证据、值未进入页面或备注只复述 claim 时直接失败。
+5. **图表处理**：从论文对应页真实提取或裁剪，在 `images` 中声明文件、边界和来源；保留轴、图例、单位、标尺和子图字母，按原比例放入。无法提取时使用可核正文和精确引用并说明损失，不生成替代假图。
+6. **演讲备注**：写读图路径、结论成立条件、易误读点、可能提问与转场，不复述页面文字；构建器自动附加证据引用。
+7. **真实渲染**：`python scripts/deck.py render /app/output` 调用实际 LibreOffice/soffice 导出 PDF，核对页数和逐页文本。随后渲染逐页图片并实际查看字体替换、溢出、裁切、遮挡和母版继承。无转换器时 audit 标 `render=unverified`，只能交付 partial，不使用模拟截图。
+8. **独立复核与交付**：保存可编辑 pptx、真实 PDF、slide_plan、evidence、audit 和源文件哈希；`ppt_check.py` 再查原页证据、关键值、pptx 哈希、导出件和渲染状态，`finalize.py` 对照契约。
 
 ## 3. 状态语义与证据
 
@@ -53,6 +53,14 @@ description: 论文转学术 PPT：先冻结页级金标准和论文证据，再
 
 64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤14 次：读契约与论文 3 → 主线/slide_plan 2 → 生成 pptx 3 → 回读与渲染 3 → 逐页修订 1 → 收尾 2。长文分段读，图表用脚本提取，图像通过工具查看。
 
-## 7. 最小调用示例（示意，非正式案例结果）
+## 7. 最小调用与自测（合成样例，非正式案例结果）
 
-`slide_plan.json` 第 4 页规定必须出现“82%”及论文 Fig. 2b 证据。生成后若 pptx 第 4 页没有该数字，`ppt_check.py` 报错；补正并真实导出后，逐页预览确认图号、备注与排版，再标 complete。
+```bash
+python scripts/deck.py inspect /input/template.pptx
+python scripts/deck.py extract /input/paper.pdf /app/work/pages.json
+python scripts/deck.py build /app/work/slide_plan.json /app/output
+python scripts/deck.py render /app/output
+python scripts/deck.py --self-test
+```
+
+依赖 `python-pptx` 与 `pdftotext`；真实渲染另需 LibreOffice/soffice。自测覆盖可编辑构建、原页证据、独立检查、伪造 quote、页面缺关键值和备注复述拦截；有 LibreOffice 时实际导出 PDF，没有时必须通过 `render_unverified + partial` 如实交付。
