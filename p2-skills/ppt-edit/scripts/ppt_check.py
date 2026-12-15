@@ -9,6 +9,11 @@ import xml.etree.ElementTree as ET
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PR = "http://schemas.openxmlformats.org/package/2006/relationships"
+TOKEN = re.compile(r"\d+(?:\.\d+)?%?|(?:Fig(?:ure)?|Table|Eq\.?)\s*[A-Za-z0-9.\-]+", re.I)
+
+
+def fact_tokens(text):
+    return sorted(TOKEN.findall(str(text or "")))
 
 
 def pptx_stats(path):
@@ -61,6 +66,7 @@ def main():
     except (FileNotFoundError, json.JSONDecodeError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False)); sys.exit(2)
     v, m = [], {}
+    complete = r.get("case_status") == "complete" or r.get("status") == "complete"
     artifacts = r.get("artifacts", {})
     resolve = lambda p: p if os.path.isabs(p) else os.path.join(a.outdir, p)
     pages = r.get("pages") or r.get("slides") or []
@@ -119,6 +125,17 @@ def main():
             if p.get("target") is True and i not in targets:
                 targets.append(i)
         target_set = set(targets)
+        for op in plan.get("operations") or []:
+            kind = op.get("op")
+            old, new = op.get("old_text") or "", op.get("new_text") or ""
+            if kind == "replace_substring" and fact_tokens(old) != fact_tokens(new):
+                if not op.get("allow_fact_change") or not op.get("evidence_ref"):
+                    v.append(f"操作 {kind} 改变数字/引用但缺明确授权或 evidence_ref")
+            if kind in ("replace_image", "insert_image") and not op.get("evidence_ref"):
+                v.append(f"图像操作 {kind} 缺 evidence_ref")
+            slide_no = op.get("slide") or op.get("slide_index")
+            if slide_no is not None and int(slide_no) not in target_set:
+                v.append(f"操作试图修改非目标页 {slide_no}")
         for t in sorted(target_set):
             candidates = [p for p in pp if p.get("slide") == t] or ([pp[t - 1]] if t <= len(pp) else [])
             for p in candidates:
@@ -150,8 +167,46 @@ def main():
                     m["non_target_pages_checked"] = max(0, len(slides) - len(target_set))
                 except Exception as e:
                     v.append(f"baseline 解析失败：{e}")
-    if not (r.get("export") or artifacts.get("pdf") or r.get("pdf")):
-        v.append("缺少导出件（PDF/PNG）记录")
+    if is_edit:
+        log_path = r.get("edit_log") or artifacts.get("edit_log") or "edit_log.json"
+        try:
+            edit_log = json.load(open(resolve(log_path), encoding="utf-8"))
+            logged_ops = edit_log.get("operations") or []
+            planned_ops = (plan or {}).get("operations") or []
+            if len(logged_ops) != len(planned_ops):
+                v.append("edit_log 操作数与 edit_plan 不一致")
+            for i, logged in enumerate(logged_ops):
+                if fact_tokens(logged.get("before")) != fact_tokens(logged.get("after")):
+                    allowed = i < len(planned_ops) and planned_ops[i].get("allow_fact_change")
+                    if not allowed or not logged.get("evidence_ref"):
+                        v.append(f"实际编辑操作 {i + 1} 改变数字/引用但证据或授权不足")
+        except Exception as exc:
+            v.append(f"edit_log 不可读：{exc}")
+        visual_path = r.get("visual_diff") or artifacts.get("visual_diff") or "visual_diff.json"
+        try:
+            visual = json.load(open(resolve(visual_path), encoding="utf-8"))
+            if complete and visual.get("status") != "verified":
+                v.append(f"complete 但视觉 diff 状态为 {visual.get('status')}")
+            for page in visual.get("pages") or []:
+                if not page.get("target") and not page.get("pass"):
+                    v.append(f"非目标页 {page.get('slide')} 渲染像素发生变化")
+        except Exception as exc:
+            v.append(f"visual_diff 不可读：{exc}")
+        rollback_path = r.get("rollback_manifest") or artifacts.get("rollback_manifest") or "rollback_manifest.json"
+        try:
+            rollback = json.load(open(resolve(rollback_path), encoding="utf-8"))
+            if pptx and rollback.get("output_sha256") != hashlib.sha256(open(resolve(pptx), "rb").read()).hexdigest():
+                v.append("交付版哈希与 rollback_manifest 不符")
+            baseline_name = rollback.get("baseline")
+            if baseline_name and rollback.get("baseline_sha256") != hashlib.sha256(open(resolve(baseline_name), "rb").read()).hexdigest():
+                v.append("基线哈希与 rollback_manifest 不符")
+        except Exception as exc:
+            v.append(f"rollback_manifest 不可读：{exc}")
+    export = r.get("export") or artifacts.get("pdf") or r.get("pdf")
+    if complete and not export:
+        v.append("complete 但缺少导出件（PDF/PNG）")
+    elif export and not os.path.exists(resolve(export)):
+        v.append(f"导出件不存在：{export}")
     m["violation_count"] = len(v)
     print(json.dumps({"metrics": m, "violations": v[:20]}, ensure_ascii=False, indent=2))
     sys.exit(0 if not v else 1)

@@ -9,3 +9,5 @@
 <!-- v2: GitHub-informed lightweight refinements, 2026-12-14 -->
 
 <!-- v3：对象级局部编辑与非目标页语义 diff，2026-12-15 -->
+
+<!-- v4：声明式局部编辑、事实保护与真实像素 diff，2026-12-15 -->
