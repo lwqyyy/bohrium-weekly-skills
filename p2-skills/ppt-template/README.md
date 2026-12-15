@@ -5,3 +5,7 @@
 入口为 `SKILL.md`；`scripts/` 内含 finalize.py、evidence_check.py 与本题专用校验脚本。
 
 所有示例均为合成示意，非平台正式案例结果。
+
+<!-- v2: GitHub-informed lightweight refinements, 2026-12-14 -->
+
+<!-- v3：模板继承链、全册格式审计与图片等比核验，2026-12-15 -->

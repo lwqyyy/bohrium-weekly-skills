@@ -1,58 +1,58 @@
 ---
 name: slide-template-format-adaptation
-description: 学术 PPT 模板与格式适配：把源论文与图表真正套入指定模板，继承母版与版式，统一字体颜色与图表比例，批量覆盖全部页面并交付可编辑 pptx 与渲染一致的导出件。用于单位或会议统一版式改造。Use when adapting a deck to a required template with real master/layout inheritance, consistent fonts and colours, undistorted figures, full-deck coverage and matching rendered exports.
+description: 学术 PPT 模板与格式适配：从模板 XML 提取真实母版、版式、占位符和主题设计参数，将每种页类型映射到真实 layout，核验全册格式、图片等比与导出一致性，交付可编辑 pptx 和 PDF。Use when adapting research content to a PowerPoint template with verified slide-layout-master inheritance, measured design tokens, undistorted figures, full-deck format audits and rendered-export consistency.
 ---
 
-# 学术 PPT 模板与格式适配（真继承母版 · 全册一致 · 导出一致）
+# 学术 PPT 模板与格式适配（真实继承链 · 全册审计 · 导出一致）
 
-**Quick start (EN)**: read `/input/case.json` + `task.md` → inspect the template's masters/layouts → map every page to a layout → rebuild content inside those layouts → export and verify → `ppt_check.py` + `finalize.py`.
+**Quick start (EN)**: read `/input/case.json` + `task.md` → inspect the template package into `design_tokens.json` → map page types to real layouts/placeholders → build the editable deck → audit every page and image aspect ratio → render and inspect the export → run `ppt_check.py` + `finalize.py`.
 
-## 1. 用途与边界
+## 1. 原则
 
-模板套用、版式约束、字体颜色、图表适配与批量一致性。不靠压小字号硬塞、不拉伸图片、不只修前几页。
+把源论文与图表真正套进指定模板，交付可打开、可继续编辑的 pptx 与导出件。页内文字、数字、图号与源材料一致；不覆盖母版，不拉伸图片，不靠压小字号硬塞，不只修封面和前几页。
 
 ## 2. Workflow
 
-依赖：生成/编辑 pptx 使用 python-pptx（若环境未安装，先 `python -m pip install python-pptx`）；`scripts/ppt_check.py` 仅用标准库解析 OOXML，无需该库。
-
-
-1. **读契约**：确认 `output_contract` 字段、模板文件与需覆盖的页类型（封面/目录/方法/结果/结论等）。
-2. **解析模板**：列出母版、版式、字体、配色、页脚与占位符；形成 `template_map.md`，把每种页类型映射到具体版式。
-3. **内容重排**：在模板版式内放置标题、正文、图表与页脚；正文超长时拆页或提炼要点，**不把字号压到不可读**。
-4. **图表适配**：按图表框等比缩放，保持图号与正文引用一致；图表与数据对应。
-5. **全册一致性**：批量检查每页所用版式、字体、字号、颜色与页脚，输出 `format_report.md`，确保不只修封面和前几页。
-6. **导出核验**：导出 PDF/PNG，与 pptx 渲染对比字体替换、图片丢失与溢出。
-7. **交付**：可编辑 pptx + 导出件 + 模板映射与偏差记录；`result.json` 含逐页格式信息，`ppt_check.py` 复核。
+1. **读契约**：确认 `output_contract`、页数、主要页类型、模板、字体与导出要求。
+2. **提取 `design_tokens.json`**：解析模板的 master/layout part 名称、placeholder 类型与几何、主题字体与配色、页脚/页码、页面尺寸和纵横比。版式用实际 part 名称，不用可能变化的序号。
+3. **页类型映射**：封面、目录、方法、结果、结论等映射到真实 layout 与 placeholder；没有合适版式时选最接近的真实版式并记录偏差，不把内容拆到空白页手摆。
+4. **模板内生成**：通过真实 layout 对象创建页面，在占位符和安全区内排内容；文本过长先拆页或提炼，图片按原始比例等比缩放，图号与正文引用一致。
+5. **全册 `format_report.json`**：逐页记录实际 layout、母版继承、字体/字号/颜色、页脚、关键数字与图号、图片比例、溢出风险和页类型；所有页面均须覆盖。
+6. **机械核验**：`ppt_check.py` 检查每页 slide→layout 关系、版式是否来自模板、format_report 覆盖、图片显示比例与导出件。
+7. **真实渲染验收**：用环境可用转换器导出 PDF，逐页检查字体替换、溢出、图片裁切与渲染一致性；无工具时明确标“渲染一致性未验证”，不凭 pptx 成功就声称通过。
+8. **交付**：保存源文件、模板、pptx、导出件、design_tokens、format_report 和逐页偏差记录；按契约写 `result.json`，`finalize.py` 收尾。
 
 ## 3. 状态语义与证据
 
-`case_status=complete` 仅当 所有主要页类型都套入模板、母版继承真实发生、全册格式一致、导出件一致。模板缺少所需版式时写 `missing_information` 并说明替代方案，不假装已继承。每页格式结论必须来自 `format_report.md` 的实测值。
+`case_status=complete` 仅当 主要页类型齐全、继承链真实、全册格式一致、图片未变形、数字图号与源材料一致且导出检查通过。模板缺版式/占位符、字体缺失、图表源文件失效或导出失败时，写明影响与替代方案，不伪造继承或渲染结果。证据 quote 取源材料或模板要求的逐字行。
 
-## 4. Validation（至少 7 项）
+## 4. Validation（至少 8 项）
 
-1. 契约字段齐全（finalize.py）；
-2. 每页使用模板中的真实版式，母版继承可验证；
+1. 契约字段、页数与文件名符合要求（finalize.py）；
+2. 每页 slide→layout 关系真实存在，layout 属于模板（ppt_check.py）；
 3. 封面到结论的主要页类型全部覆盖；
-4. 字体、字号、颜色、页脚全册一致；
-5. 图表未拉伸，图号与引用一致；
-6. 无文字溢出或 <10pt 字号；
-7. 导出件与 pptx 渲染一致，偏差记录完整。
+4. 字体、字号、颜色、页脚和占位符使用与模板一致；
+5. 图片显示纵横比与原始图片一致，无拉伸；
+6. 页内文字、数字、图号与源材料一致；
+7. format_report 覆盖全册，导出 PDF 与 pptx 页数一致；
+8. 真实渲染逐页检查，或明确标注未验证，偏差记录完整。
 
 ## 5. Failure modes
 
 | 症状 | 动作 |
 |-|-|
-| 母版未真正继承 | 改用模板版式新建页面，而不是在空白页手摆 |
-| 文本框溢出 | 拆页/提炼要点，保持最小字号 |
-| 图片变形 | 等比缩放并居中，保持纵横比 |
-| 只修前几页 | 全册批量套用并逐页检查 |
-| 导出字体被替换 | 使用模板可用字体或嵌入后复查 |
-| 预算将尽 | 保存当前 pptx 与格式报告，status=partial |
+| 母版未真正继承 | 改用模板真实 layout 重建该页，不手摆空白页 |
+| 模板缺所需版式 | 选最近真实版式并记录偏差，不伪造继承 |
+| 文本框溢出 | 拆页/提炼要点，保持字号下限与安全区 |
+| 图片变形 | 按原始比例重设 shape 尺寸后复查 |
+| 只修前几页 | 用 format_report 全册审计并补齐其余页 |
+| 字体缺失/导出失败 | 记录替代与影响，标渲染未验证或 partial |
+| 预算将尽 | 保存当前 pptx、tokens 与格式报告，status=partial |
 
 ## 6. 预算与输出经济学
 
-64 请求 / 900 秒 / 16384 tokens。每案例 ≤12 次：读输入 2 → 模板解析 1 → 映射与重排 4 → 全册检查 1 → 导出核验 2 → 收尾 1。
+64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤13 次：读输入与模板 3 → tokens/页型映射 2 → 生成 3 → 全册审计 1 → 渲染检查 2 → 收尾 1。图像通过工具查看，不粘贴 base64。
 
 ## 7. 最小调用示例（示意，非正式案例结果）
 
-模板含 "Title Slide"、"Section Header"、"Title and Content" 版式。`template_map.md` 将封面映射到 Title Slide、结果页映射到 Title and Content；重排 12 页后 `format_report.md` 显示全部页使用模板版式、正文字体 18pt、图表等比；导出 PDF 与 pptx 一致。
+模板检查得到结果页使用 `slideLayout3.xml`。生成后该页关系确实指向此版式，format_report 记录其字体和页脚；若某图片原始为 4:3 而页面被拉成 16:9，`ppt_check.py` 必须报错，恢复等比后才允许 complete。
