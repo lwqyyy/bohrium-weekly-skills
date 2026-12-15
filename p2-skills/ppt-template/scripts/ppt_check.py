@@ -2,12 +2,23 @@
 """模板适配核验：slide→layout 继承、全册格式报告、图片等比与导出件页数。
 用法：python3 scripts/ppt_check.py --result /app/output/result.json [--outdir /app/output]
 直接解析 OOXML；图片原始尺寸使用 Pillow（不可用时明确跳过比例检查）。"""
-import argparse, json, os, posixpath, re, sys, zipfile
+import argparse, hashlib, json, os, posixpath, re, subprocess, sys, zipfile
 import xml.etree.ElementTree as ET
 
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def package_parts(path):
+    z = zipfile.ZipFile(path)
+    patterns = (r"ppt/slideMasters/[^/]+\.xml", r"ppt/slideLayouts/[^/]+\.xml", r"ppt/theme/[^/]+\.xml")
+    return {name: hashlib.sha256(z.read(name)).hexdigest() for name in z.namelist()
+            if any(re.fullmatch(pattern, name) for pattern in patterns)}
+
+
+def pdf_pages(path):
+    return subprocess.check_output(["pdftotext", "-layout", str(path), "-"]).decode("utf-8").rstrip("\f").split("\f")
 
 
 def main():
@@ -21,6 +32,7 @@ def main():
     except (FileNotFoundError, json.JSONDecodeError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False)); sys.exit(2)
     v, m, info = [], {}, []
+    complete = r.get("case_status") == "complete" or r.get("status") == "complete"
     artifacts = r.get("artifacts", {})
     resolve = lambda p: p if os.path.isabs(p) else os.path.join(a.outdir, p)
     pptx = a.pptx or r.get("pptx") or artifacts.get("pptx")
@@ -38,8 +50,10 @@ def main():
                          key=lambda n: int(re.search(r"slide(\d+)\.xml", n).group(1)))
     m["slides"] = len(slide_names)
     layouts_seen = []
+    slide_texts = []
     for idx, s in enumerate(slide_names, 1):
         root = ET.fromstring(z.read(s))
+        slide_texts.append(" ".join(t.text or "" for t in root.iter(f"{{{A}}}t")))
         rel_name = f"ppt/slides/_rels/{os.path.basename(s)}.rels"
         rels = {}
         layout = None
@@ -96,9 +110,36 @@ def main():
     except (FileNotFoundError, json.JSONDecodeError):
         v.append("缺可读的 design_tokens.json")
 
+    plan_path = r.get("adapt_plan") or artifacts.get("adapt_plan") or "adapt_plan.json"
+    try:
+        plan = json.load(open(resolve(plan_path), encoding="utf-8"))
+        template = plan.get("template")
+        if template and os.path.exists(template):
+            before_parts = package_parts(template); after_parts = package_parts(resolve(pptx))
+            for part, digest in before_parts.items():
+                if after_parts.get(part) != digest:
+                    v.append(f"模板核心 part 被改变或缺失：{part}")
+        else:
+            v.append("adapt_plan 的源模板不可读")
+        planned = plan.get("slides") or plan.get("pages") or []
+        if len(planned) != len(slide_names):
+            v.append("adapt_plan 页数与 pptx 不一致")
+        for i, page in enumerate(planned, 1):
+            if i <= len(layouts_seen) and page.get("layout_part") and layouts_seen[i - 1] != page["layout_part"]:
+                v.append(f"第{i}页未使用计划版式：{layouts_seen[i - 1]} != {page['layout_part']}")
+            if i <= len(slide_texts):
+                for value in page.get("expected_values") or []:
+                    if str(value) not in slide_texts[i - 1]:
+                        v.append(f"第{i}页缺关键值：{value}")
+    except (FileNotFoundError, json.JSONDecodeError) as exc:
+        v.append(f"缺可读的 adapt_plan.json：{exc}")
+
     report_path = r.get("format_report") or artifacts.get("format_report") or "format_report.json"
     try:
         report = json.load(open(resolve(report_path), encoding="utf-8"))
+        actual_pptx_hash = hashlib.sha256(open(resolve(pptx), "rb").read()).hexdigest()
+        if report.get("output_sha256") != actual_pptx_hash:
+            v.append("format_report 与当前 pptx 哈希不一致")
         rp = report.get("pages") or report.get("slides") or []
         if isinstance(rp, dict):
             rp = list(rp.values())
@@ -115,18 +156,27 @@ def main():
     except (FileNotFoundError, json.JSONDecodeError):
         v.append("缺可读的 format_report.json")
 
+    render_path = r.get("render_audit") or artifacts.get("render_audit") or "render_audit.json"
+    try:
+        render_report = json.load(open(resolve(render_path), encoding="utf-8"))
+        if complete and render_report.get("status") != "verified":
+            v.append(f"complete 但渲染状态为 {render_report.get('status')}")
+        if render_report.get("missing_text"):
+            v.append("渲染回读存在缺失文本")
+    except (FileNotFoundError, json.JSONDecodeError):
+        v.append("缺可读的 render_audit.json")
     export = r.get("export") or r.get("pdf") or artifacts.get("pdf")
-    if not export:
-        v.append("缺导出件记录")
-    elif not os.path.exists(resolve(export)):
+    if complete and not export:
+        v.append("complete 但缺导出件")
+    elif export and not os.path.exists(resolve(export)):
         v.append(f"导出件不存在：{export}")
-    elif str(export).lower().endswith(".pdf"):
-        data = open(resolve(export), "rb").read()
-        count = len(re.findall(rb"/Type\s*/Page\b", data))
-        if count and count != len(slide_names):
-            v.append(f"导出 PDF 页数 {count} 与 pptx 页数 {len(slide_names)} 不一致")
-        elif not count:
-            info.append("PDF 页数无法由文本标记复算")
+    elif export and str(export).lower().endswith(".pdf"):
+        try:
+            count = len(pdf_pages(resolve(export)))
+            if count != len(slide_names):
+                v.append(f"导出 PDF 页数 {count} 与 pptx 页数 {len(slide_names)} 不一致")
+        except Exception as exc:
+            v.append(f"PDF 不可读：{exc}")
     m["violation_count"] = len(v)
     print(json.dumps({"metrics": m, "info": info, "violations": v[:20]}, ensure_ascii=False, indent=2))
     sys.exit(0 if not v else 1)
