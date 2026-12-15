@@ -3,9 +3,9 @@ name: multistep-data-analysis-agent
 description: 多步骤数据分析 Agent：把导入、清洗、分析、可视化、报告五段编成同一环境的可复跑流水线，使用哈希检查点恢复、结果 ID 自动回填报告数字，并独立核验产物血缘与数字一致性。用于多表科研数据的端到端可复核分析。Use when orchestrating a five-stage research data pipeline with verified checkpoints, resumable execution, lineage hashes and reports automatically bound to analysis results.
 ---
 
-# 多步骤数据分析 Agent（五段串通 · 检查点可验证 · 报告数字同源）
+# 多步骤数据分析 Agent（真实运行器 · 断点恢复 · 报告数字同源）
 
-**Quick start (EN)**: read `/input/case.json` + `task.md` → write `pipeline_spec.json` → execute ingest/clean/analyze/visualize/report in one environment → save `state.json`, `analysis-results.json`, report bindings and all artifacts → run `pipeline_check.py` + `finalize.py`.
+**Quick start (EN)**: read `/input/case.json` + `task.md` → write `pipeline_spec.json` with five executable stage commands → run `scripts/run_pipeline.py --spec ... --outdir /app/output` → save analysis results, figures and bound report → rerun with `--resume` after failures → run `pipeline_check.py` + `finalize.py`.
 
 ## 1. 用途与边界
 
@@ -14,12 +14,12 @@ description: 多步骤数据分析 Agent：把导入、清洗、分析、可视�
 ## 2. Workflow
 
 1. **读契约**：确认 `output_contract`、必需字段、检查点与产物；默认文件名仅在契约未规定时使用。
-2. **写 `pipeline_spec.json`**：五段分别声明输入、输出、字段映射/规则、完成判据和失败处理；明确适用边界。
-3. **同环境顺序执行**：导入识别真实文件与字段；清洗保留规则和行数账；分析保存统计与中间结果；可视化从分析数据成图；报告只引用分析结果。
-4. **写 `state.json` 检查点**：每步记录 `status / input_hash / spec_hash / code_hash / output_hash / upstream`。恢复时只复用哈希有效的步骤，标 `skipped_verified`；上游输入、规则或代码变化使下游失效。失败保留已完成产物并记录失败步骤。
+2. **写 `pipeline_spec.json`**：五段分别声明真实 `command`、输入、输出、字段映射/规则、完成判据和失败处理；`code` 指向实际脚本，`upstream` 默认沿五段顺序，也可显式给出。
+3. **用运行器真实执行**：调用 `python scripts/run_pipeline.py --spec /app/work/pipeline_spec.json --outdir /app/output`。运行器以 argv 顺序执行导入、清洗、分析、可视化和报告命令，逐步保存 `state.json`，并在 `run.json` 追加实际命令、退出码、耗时和运行状态；不能用文字自述替代运行记录。
+4. **检查点与恢复**：每步记录 `status / input_hash / spec_hash / code_hash / output_hash / upstream / execution_id`。使用 `--resume` 时只复用输入、规则、代码、上游执行 ID 和产物哈希均有效的步骤，标 `skipped_verified`；任何上游变化使下游失效。失败保留已完成产物和该步 early artifacts，修复真实原因后再次 `--resume`，不能从头伪造成功。
 5. **机器可读分析结果** `analysis-results.json`：每项结果含唯一 `result_id`、数值、单位、方法与来源产物。
 6. **报告自动绑定**：报告草稿使用结果 ID 占位，由脚本生成最终 `report.md` 与 `report_bindings.json`。正文、表格和图注数字不得手工摘抄；数据更新后重新绑定。
-7. **独立核验**：`pipeline_check.py` 检查五段产物、检查点哈希与上游关系、清洗行数账、图稿和报告绑定值；篡改或不一致不得 complete。
+7. **独立核验**：`pipeline_check.py` 检查五段产物、检查点哈希与上游关系、`run.json` 实际退出码、清洗行数账、图稿、报告绑定值和未解析占位符；篡改、运行失败或不一致不得 complete。
 8. **交付**：`result.json` 按契约绑定真实产物、状态、异常与恢复入口；`finalize.py` 收尾。
 
 ## 3. 状态语义与证据
@@ -53,6 +53,12 @@ description: 多步骤数据分析 Agent：把导入、清洗、分析、可视�
 
 64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤14 次：读输入 2 → spec 1 → 五段执行与检查点 5 → 报告绑定 1 → 独立核验与恢复修正 2 → 收尾 1。大文件由脚本处理，模型只看摘要。
 
-## 7. 最小调用示例（示意，非正式案例结果）
+## 7. 最小调用与自测（示意，非正式案例结果）
 
-五段产物均已落盘，`analysis-results.json` 含 `{"result_id":"mean_A","value":2.5}`；报告中的对应占位符自动回填为 2.5，`report_bindings.json` 记录该绑定。若把绑定值篡改为 99，`pipeline_check.py` 必须报错；修正后复核通过才可标 complete。
+```bash
+python scripts/run_pipeline.py --spec /app/work/pipeline_spec.json --outdir /app/output
+python scripts/run_pipeline.py --spec /app/work/pipeline_spec.json --outdir /app/output --resume
+python scripts/run_pipeline.py --self-test
+```
+
+`analysis-results.json` 含 `{"result_id":"mean_A","value":2.5}` 时，报告由结果 ID 自动回填为 2.5。自测覆盖首次五段成功、无变化全部复用、清洗规则变化使下游重跑、分析失败保留现场并恢复，以及未解析占位符拦截。

@@ -2,7 +2,7 @@
 """多步骤流水线独立核验：五段产物、检查点哈希、上游关系与报告数字绑定。
 用法：python3 scripts/pipeline_check.py --result /app/output/result.json [--outdir /app/output]
 纯标准库。核验真实文件，不接受文字自述代替产物。"""
-import argparse, csv, hashlib, json, os, sys
+import argparse, csv, hashlib, json, os, re, sys
 
 STAGES = ("ingest", "clean", "analyze", "visualize", "report")
 DONE = {"complete", "completed", "skipped_verified"}
@@ -47,6 +47,7 @@ def main():
     state = load("state.json")
     analysis = load("analysis-results.json")
     bindings = load("report_bindings.json")
+    run_log = load("run.json")
     if spec:
         kinds = {str(s.get("kind") or s.get("id", "")).lower() for s in entries(spec.get("steps"))}
         for stage in STAGES:
@@ -61,6 +62,9 @@ def main():
             sid = s.get("id") or s.get("step")
             if s.get("status") not in DONE:
                 v.append(f"步骤 {sid} 状态为 {s.get('status')}，未完成")
+            for field in ("input_hash", "spec_hash", "code_hash", "output_hash", "execution_id"):
+                if not s.get(field):
+                    v.append(f"步骤 {sid} 缺检查点字段 {field}")
             for up in s.get("upstream") or []:
                 if up not in state_map:
                     v.append(f"步骤 {sid} 的上游 {up} 不存在")
@@ -76,6 +80,23 @@ def main():
                 if expected and sha256(full) != expected:
                     v.append(f"步骤 {sid} 产物哈希不符：{path}")
         m["checkpoint_steps"] = len(state_map)
+    if run_log:
+        runs = run_log.get("runs") or []
+        if not runs:
+            v.append("run.json 没有实际运行记录")
+        else:
+            last = runs[-1]
+            if last.get("status") != "complete":
+                v.append(f"最近一次运行状态为 {last.get('status')}")
+            executed = set()
+            for event in last.get("steps") or []:
+                sid = event.get("id")
+                executed.add(sid)
+                if event.get("status") not in DONE or event.get("returncode", 0) != 0:
+                    v.append(f"运行记录中步骤 {sid} 未成功：{event.get('status')}")
+            if state_map and executed != set(state_map):
+                v.append("最近一次运行记录的步骤与 state.json 不一致")
+        m["actual_runs"] = len(runs)
     results = {str(x.get("result_id") or x.get("id")): x.get("value") for x in entries((analysis or {}).get("results"))}
     if not results:
         v.append("analysis-results.json 未提供带 result_id 的结果")
@@ -96,6 +117,9 @@ def main():
         v.append("缺 report.md")
     else:
         text = open(report, encoding="utf-8").read()
+        unresolved = re.findall(r"\{\{\s*[^{}]+\s*\}\}", text)
+        if unresolved:
+            v.append(f"report.md 残留未解析占位符：{unresolved[:5]}")
         for b in binds:
             rid = str(b.get("result_id") or b.get("id"))
             if str(b.get("value")) not in text:
