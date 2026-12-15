@@ -41,6 +41,95 @@ def png_info(path):
         return {"width": w, "height": h, "dpi": dpi}
 
 
+def svg_actual_text(path):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(open(path, encoding="utf-8").read())
+    parts = []
+    for el in root.iter():
+        if el.tag.endswith("text") or el.tag.endswith("tspan"):
+            parts.append("".join(el.itertext()))
+    return " ".join(parts)
+
+
+def recompute_p(sig, rows, gc, vc):
+    import numpy as np
+    from scipy import stats as sps
+    order = [str(x) for x in sig.get("groups", [])]
+    vals = []
+    for name in order:
+        xs = []
+        for row in rows:
+            if str(row.get(gc)) == name:
+                try:
+                    x = float(row.get(vc))
+                    if math.isfinite(x):
+                        xs.append(x)
+                except (TypeError, ValueError):
+                    pass
+        vals.append(np.array(xs, dtype=float))
+    method = str(sig.get("method") or "").lower().replace("-", "_").replace(" ", "_")
+    alternative = sig.get("alternative", "two-sided")
+    if "welch" in method and len(vals) == 2:
+        return float(sps.ttest_ind(vals[0], vals[1], equal_var=False).pvalue)
+    if ("student" in method or method in ("t", "t_test")) and len(vals) == 2:
+        return float(sps.ttest_ind(vals[0], vals[1], equal_var=True).pvalue)
+    if "mann" in method and len(vals) == 2:
+        return float(sps.mannwhitneyu(vals[0], vals[1], alternative=alternative).pvalue)
+    if "anova" in method and len(vals) >= 3:
+        return float(sps.f_oneway(*vals).pvalue)
+    if "kruskal" in method and len(vals) >= 3:
+        return float(sps.kruskal(*vals).pvalue)
+    raise ValueError(f"不支持的显著性方法或组数：{method}, {order}")
+
+
+def check_significance_ranges(f, rows, gc, vc, fid):
+    import numpy as np
+    v = []
+    for sig in f.get("significance") or []:
+        try:
+            actual_p = recompute_p(sig, rows, gc, vc)
+            reported_p = sig.get("p") if "p" in sig else sig.get("p_value")
+            if reported_p is not None and not close(reported_p, actual_p):
+                v.append(f"{fid} 显著性 p={reported_p} 与复算 {actual_p:.8g} 不符")
+            mark = sig.get("mark", sig.get("stars"))
+            alpha = float(sig.get("alpha", f.get("alpha", 0.05)))
+            if mark not in (None, "", "ns", "none", False) and actual_p >= alpha:
+                v.append(f"{fid} p={actual_p:.6g} 未达 alpha={alpha} 却标显著性 {mark}")
+        except Exception as e:
+            v.append(f"{fid} 显著性复算失败：{e}")
+    for rg in f.get("ranges") or []:
+        vals = []
+        if rg.get("source") == "group_means":
+            for name in sorted({str(row.get(gc)) for row in rows}):
+                xs = []
+                for row in rows:
+                    if str(row.get(gc)) == name:
+                        try:
+                            xs.append(float(row.get(vc)))
+                        except (TypeError, ValueError):
+                            pass
+                if xs:
+                    vals.append(statistics.mean(xs))
+        else:
+            for row in rows:
+                try:
+                    vals.append(float(row.get(vc)))
+                except (TypeError, ValueError):
+                    pass
+        vals = [x for x in vals if math.isfinite(x)]
+        if not vals:
+            v.append(f"{fid} 范围复算无数值"); continue
+        if rg.get("transform") == "log10":
+            if any(x <= 0 for x in vals):
+                v.append(f"{fid} 对数范围含非正值"); continue
+            vals = [math.log10(x) for x in vals]
+        actual = [min(vals), max(vals)]
+        for key, a in (("min", actual[0]), ("max", actual[1])):
+            if key in rg and not close(rg[key], a):
+                v.append(f"{fid} {rg.get('kind', 'range')} {key}={rg[key]} 与源数据 {a:.8g} 不符")
+    return v
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--result", default="/app/output/result.json")
@@ -100,14 +189,22 @@ def main():
                 v.append(f"{fid} PDF 文件头无效")
             if key == "pdf" and (f.get("export") or {}).get("embed_fonts") and b"/FontFile" not in data:
                 v.append(f"{fid} PDF 未检测到嵌入字体")
-            if key == "svg" and b"<text" not in data:
-                v.append(f"{fid} SVG 未保留可编辑文本")
+            if key == "svg":
+                if b"<text" not in data:
+                    v.append(f"{fid} SVG 未保留可编辑文本")
+                else:
+                    actual_text = svg_actual_text(resolve(fp))
+                    required_text = list(f.get("required_text") or []) + list(spec.get("required_text") or [])
+                    for text in required_text:
+                        if str(text) not in actual_text:
+                            v.append(f"{fid} 实际 SVG 缺必需文本：{text}")
         data_path = f.get("data") or spec.get("data")
         groups = f.get("groups") or []
         gc, vc = f.get("group_column") or spec.get("group_column"), f.get("value_column") or spec.get("value_column")
-        if groups and not (data_path and gc and vc):
-            v.append(f"{fid} 有组级数字但缺 data/group_column/value_column"); continue
-        if not groups:
+        needs_data = bool(groups or f.get("significance") or f.get("ranges"))
+        if needs_data and not (data_path and gc and vc):
+            v.append(f"{fid} 需复算但缺 data/group_column/value_column"); continue
+        if not needs_data:
             continue
         try:
             with open(resolve(data_path), newline="", encoding="utf-8") as fh:
@@ -139,6 +236,7 @@ def main():
                 expected = [mean - crit * sem, mean + crit * sem]
                 if not (close(ci[0], expected[0]) and close(ci[1], expected[1])):
                     v.append(f"{fid}/{name} CI 与重算 {expected} 不符")
+        v.extend(check_significance_ranges(f, rows, gc, vc, fid))
     if not (r.get("visual_check") or r.get("visual_checks") or artifacts.get("visual_check")):
         v.append("缺最终尺寸视觉检查记录")
     m["violation_count"] = len(v)
