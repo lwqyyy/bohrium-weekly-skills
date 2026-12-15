@@ -13,6 +13,98 @@ def close(a, b):
         return False
 
 
+def verify_test(test, rows, gc, vc, groups):
+    """Independently recompute common tests; unsupported methods must not claim full verification."""
+    import numpy as np
+    from scipy import stats as sps
+    v = []
+    order = test.get("groups") or [g.get("name") for g in groups]
+    order = [str(x) for x in order]
+    vals = []
+    for name in order:
+        xs = []
+        for row in rows:
+            if str(row.get(gc)) != name:
+                continue
+            try:
+                x = float(row.get(vc))
+                if math.isfinite(x):
+                    xs.append(x)
+            except (TypeError, ValueError):
+                pass
+        vals.append(np.array(xs, dtype=float))
+    method = str(test.get("method") or test.get("name") or "").lower().replace("-", "_").replace(" ", "_")
+    p_reported = test.get("p") if "p" in test else test.get("p_value")
+    result = None
+    df = None
+    effect = None
+    try:
+        if "welch" in method and len(vals) == 2:
+            result = sps.ttest_ind(vals[0], vals[1], equal_var=False)
+            n1, n2 = len(vals[0]), len(vals[1])
+            v1, v2 = np.var(vals[0], ddof=1), np.var(vals[1], ddof=1)
+            df = (v1 / n1 + v2 / n2) ** 2 / ((v1 / n1) ** 2 / (n1 - 1) + (v2 / n2) ** 2 / (n2 - 1))
+            sp = math.sqrt(((n1 - 1) * v1 + (n2 - 1) * v2) / (n1 + n2 - 2))
+            if sp > 0:
+                d = (np.mean(vals[0]) - np.mean(vals[1])) / sp
+                effect = float((1 - 3 / (4 * (n1 + n2) - 9)) * d)
+        elif ("student" in method or method in ("t", "t_test", "independent_t")) and len(vals) == 2:
+            result = sps.ttest_ind(vals[0], vals[1], equal_var=True)
+            df = len(vals[0]) + len(vals[1]) - 2
+        elif "mann" in method and len(vals) == 2:
+            result = sps.mannwhitneyu(vals[0], vals[1], alternative="two_sided")
+            effect = float(2 * result.statistic / (len(vals[0]) * len(vals[1])) - 1)
+        elif "paired" in method or ("wilcoxon" not in method and "ttest_rel" in method):
+            result = sps.ttest_rel(vals[0], vals[1]); df = len(vals[0]) - 1
+        elif "wilcoxon" in method and len(vals) == 2:
+            result = sps.wilcoxon(vals[0], vals[1])
+        elif "anova" in method and len(vals) >= 3:
+            result = sps.f_oneway(*vals)
+            df = [len(vals) - 1, sum(len(x) for x in vals) - len(vals)]
+            allv = np.concatenate(vals); grand = np.mean(allv)
+            ssb = sum(len(x) * (np.mean(x) - grand) ** 2 for x in vals)
+            sst = np.sum((allv - grand) ** 2)
+            effect = float(ssb / sst) if sst > 0 else None
+        elif "kruskal" in method and len(vals) >= 3:
+            result = sps.kruskal(*vals); df = len(vals) - 1
+            n = sum(len(x) for x in vals)
+            effect = float((result.statistic - len(vals) + 1) / (n - len(vals))) if n > len(vals) else None
+        elif "chi" in method and test.get("table"):
+            table = np.array(test["table"], dtype=float)
+            result = sps.chi2_contingency(table, correction=bool(test.get("correction", False)))
+            n = table.sum(); effect = float(math.sqrt(result.statistic / (n * min(table.shape[0] - 1, table.shape[1] - 1)))) if n else None
+            df = result.dof
+        elif "fisher" in method and test.get("table"):
+            table = np.array(test["table"], dtype=float)
+            if table.shape != (2, 2):
+                v.append("Fisher 仅支持 2×2 表"); return v
+            result = sps.fisher_exact(table)
+        else:
+            v.append(f"检验方法未被独立复算覆盖：{method}")
+            return v
+    except Exception as e:
+        return [f"检验复算失败：{e}"]
+    if p_reported is not None and not close(p_reported, result.pvalue):
+        v.append(f"p 值 {p_reported} 与独立复算 {result.pvalue:.8g} 不符")
+    if test.get("df") is not None and df is not None:
+        reported_df = test["df"] if isinstance(test["df"], list) else [test["df"]]
+        actual_df = df if isinstance(df, list) else [df]
+        if len(reported_df) != len(actual_df) or any(not close(x, y) for x, y in zip(reported_df, actual_df)):
+            v.append(f"自由度 {test['df']} 与独立复算 {df} 不符")
+    stat_type = str(test.get("statistic_type") or "").lower()
+    if test.get("statistic") is not None and (not stat_type or stat_type in ("t", "u", "f", "h", "chi2", "statistic")):
+        if not close(test["statistic"], result.statistic):
+            v.append(f"检验统计量 {test['statistic']} 与独立复算 {result.statistic:.8g} 不符")
+    etype = str(test.get("effect_type") or test.get("effect_size_type") or "").lower().replace(" ", "_")
+    supported = (("hedges" in etype and ("welch" in method or "student" in method)) or
+                 ("rank" in etype and "mann" in method) or ("eta" in etype and "anova" in method) or
+                 ("epsilon" in etype and "kruskal" in method) or ("cram" in etype and "chi" in method))
+    if supported and effect is not None and test.get("effect_size") is not None:
+        if not close(test["effect_size"], effect):
+            v.append(f"效应量 {test['effect_size']} 与独立复算 {effect:.8g} 不符")
+    return v
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--result", default="/app/output/result.json")
@@ -97,12 +189,16 @@ def main():
         for key in ("statistic", "effect_size"):
             if key not in test:
                 v.append(f"检验缺 {key}")
-        if test.get("df") is not None and float(test["df"]) <= 0:
-            v.append("自由度必须为正")
+        df_reported = test.get("df")
+        if df_reported is not None:
+            df_values = df_reported if isinstance(df_reported, list) else [df_reported]
+            if any(float(x) <= 0 for x in df_values):
+                v.append("自由度必须为正")
         est = test.get("estimate")
         ci = test.get("ci95") or test.get("ci")
         if est is not None and ci and len(ci) == 2 and not (ci[0] <= est <= ci[1]):
             v.append("检验级 CI 不包含点估计")
+        v.extend(verify_test(test, rows, gc, vc, groups))
     m["violation_count"] = len(v)
     print(json.dumps({"metrics": m, "info": info, "violations": v[:20]}, ensure_ascii=False, indent=2))
     sys.exit(0 if not v else 1)
