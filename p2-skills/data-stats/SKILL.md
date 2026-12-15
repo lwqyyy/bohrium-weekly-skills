@@ -1,55 +1,64 @@
 ---
 name: research-stats-interpretation
-description: 统计分析与结果解读：把含缺失/异常/重复的数据处理到可统计状态，按分布与研究设计选择检验方法，报告统计量、自由度、p 值、效应量与置信区间，并给出不夸大的解释。用于可复跑的科研统计分析。Use when running reproducible statistical analysis with assumption checks, effect sizes, confidence intervals and calibrated interpretation.
+description: 统计分析与结果解读：先识别实验单位、技术重复、配对/重复测量和估计对象，再按变量类型、组数、分布与设计选择检验，报告效应量与置信区间，机器可读保存统计量并自动复算。用于可复跑、不过度解读的科研统计分析。Use when performing reproducible research statistics with experimental-unit routing, assumption-aware tests, effect sizes, confidence intervals and automatic numerical verification.
 ---
 
-# 统计分析与结果解读（先验假设 · 效应量优先 · 结论有边界）
+# 统计分析与结果解读（实验单位先行 · 方法有路由 · 数字可复算）
 
-**Quick start (EN)**: read `/input/case.json` + `task.md` → clean to an analysis-ready table → test assumptions before choosing a test → compute statistics with one reproducible script → write `stats_report.md` + `result.json` → run `data_check.py`, `evidence_check.py`, `finalize.py`.
+**Quick start (EN)**: read `/input/case.json` + `task.md` → clean to an analysis-ready table → identify experimental units, dependence and estimand → select the test from the routing rules → produce `stats.json`, `stats_report.md` and `result.json` → run `stats_check.py` + `finalize.py`.
 
 ## 1. 用途与边界
 
-描述统计、推断统计、效应量、置信区间与结果解释。不做实验设计、样本量估算或论文写作。
+描述统计、推断统计、效应量、置信区间和结果解释。不做实验设计、样本量估算或论文写作。字段单位、分组含义、实验单位或估计对象不明时，列入 `missing_information`，**不为了产出数字而静默假设**。
 
 ## 2. Workflow
 
-1. **读契约**：列出 `output_contract` 全部字段与要求的交付文件。
-2. **可统计化**：先处理缺失、异常、重复，并在报告中写明每一步影响的样本量；缺失不当 0、不静默整行删除。
-3. **结构与分布核查**：明确因变量/自变量、组数、配对或独立、样本量；用 Shapiro-Wilk 等检查正态性、Levene 检查方差齐性，记录统计量与 p 值。
-4. **方法选择**：把"分布 + 组数 + 设计"映射到方法（两独立组且近似正态→独立 t；非正态→Mann-Whitney；三组以上→ANOVA/Kruskal 并做事后校正；配对→配对检验）。**在报告中写明选择依据**，禁止反复换方法凑显著。
-5. **计算**：单一 `analysis.py` 输出 描述统计（n/均值/SD/中位数/IQR）+ 检验统计量 + 自由度 + p 值 + **效应量**（Cohen's d / η² / r）+ **95% 置信区间**；固定随机种子并记录包版本。
-6. **解释**：区分统计显著与实际意义；p≈0.04 只能写"在本样本中观察到差异"，不得写"证明有效"；多重比较必须说明校正方法（Bonferroni/FDR）。
-7. **核验与交付**：`stats_report.md` + `result.json`；关键数字的 `evidence.quote` 取分析输出的逐字行；跑 `data_check.py` 与 `finalize.py`。
+1. **读契约与数据字典**：契约字段、文件名和统计问题以案例为准；检查缺失、异常、重复并记录处理前后样本量。
+2. **判定实验单位与估计对象**：区分独立个体、技术重复、配对、重复测量、嵌套/批次。技术重复先在单位内汇总，不能把读数当独立样本扩大 $n$；配对按单位 ID 对齐；明确估计对象是单位等权平均还是其他量。
+3. **前提检查**：按分析单位检查分布、方差、样本量、零方差与缺失比例，保存统计量和中间结果。
+4. **方法路由**：
+   - 两组独立连续变量：Welch t 默认；明显非正态选 Mann–Whitney；
+   - 两组配对：配对 t 或 Wilcoxon；
+   - 多组独立：ANOVA/Welch ANOVA/Kruskal，并做事后比较和多重校正；
+   - 分类变量：卡方或 Fisher；
+   - 重复测量/嵌套：使用相关结构模型；无法正确建模时说明限制，不套独立样本检验。
+5. **计算与机器可读输出**：单一分析脚本生成 `stats.json`，包含数据路径、值列/分组列、每组 $n$/均值/SD/SEM/95%CI，以及检验方法、统计量、自由度、p 值、效应量和检验级 CI；记录代码、版本、种子和中间结果。
+6. **解释**：每条结论绑定方法、$n$、点估计、95%CI、效应量和 p 值。不显著不等于无效应，显著不等于实际意义大，观察性关联不写成因果。
+7. **自动复核**：`stats_check.py` 从分析表重算组级统计和 CI，核对报告数字；不一致不得 complete。需要图表时记录图型选择及误差线含义。
+8. **交付**：`stats_report.md` + 契约要求的 `result.json`，证据逐字引用分析输出；`finalize.py` 收尾。
 
 ## 3. 状态语义与证据
 
-`case_status` 由校验决定：所有契约字段有值、统计假设已检验、报告数字与分析输出一致才为 `complete`。数据不满足任何参数/非参数方法前提时，写 `missing_information` 并记 `blocked`，不硬套检验。每条结论必须能回指 `analysis.py` 的输出行与输入表版本。
+`case_status=complete` 仅当 契约齐全、实验单位和设计已判定、方法匹配、全部要求统计环节完成且自动复算一致。样本量不足、组内零方差或假设不成立且无合适方法时标 `blocked/partial`，说明原因，不硬算。所有数字必须能回指分析脚本与中间结果。
 
-## 4. Validation（至少 7 项）
+## 4. Validation（至少 8 项）
 
 1. 契约字段齐全（finalize.py）；
-2. 清洗前后样本量一致可解释；
-3. 检验方法与分布/组数/设计匹配，依据已写明；
-4. 统计量、自由度、p 值、效应量、置信区间四项齐全且与代码输出一致；
-5. 多重比较已校正或显式说明未校正的理由；
-6. 单位与有效数字符合数据字典；
-7. 同种子同版本可复跑出同一组数字。
+2. 技术重复未冒充独立样本，配对/重复测量结构处理正确；
+3. 检验方法与变量类型、组数、设计和分布匹配；
+4. 描述统计、统计量、自由度、p 值、效应量和 CI 齐全；
+5. 多重比较已校正或说明理由；
+6. `stats_check.py` 重算 $n$/均值/SD/SEM/CI 一致，自由度与样本量自洽；
+7. 单位、有效数字、代码、环境、种子和中间结果齐全；
+8. 解释不夸大，不把不显著写成无效或相关写成因果。
 
 ## 5. Failure modes
 
 | 症状 | 动作 |
 |-|-|
-| 三组数据被当两样本 t | 改 ANOVA/Kruskal，并做事后校正 |
-| 小样本非正态 | 换非参数方法并报告效应量 |
-| 缺失被当 0 | 回到第 2 步修正口径并重算 |
-| 重复记录致样本虚增 | 先去重再统计，报告去重数量 |
-| 数据库字段单位不明 | 查字典/元数据；不明则写 missing_information |
-| 结果不显著 | 如实报告，不通过换方法制造显著 |
+| 技术重复被当独立样本 | 单位内汇总后以实验单位 $n$ 分析 |
+| 三组被当两样本 t | 改多组方法并做事后校正 |
+| 方差不齐 | Welch 或合适非参数方法 |
+| 配对数据按独立分析 | 按单位 ID 配对后重算 |
+| 组内零方差/样本不足 | 标 blocked/partial，说明限制 |
+| 字段单位或估计对象不明 | 写 missing_information，不硬算 |
+| 结果不显著 | 如实报告估计值与 CI，不换方法凑显著 |
+| 预算将尽 | 保存 stats.json、中间结果与报告，status=partial |
 
 ## 6. 预算与输出经济学
 
-64 请求 / 900 秒 / 16384 tokens。每案例 ≤12 次：读契约与数据 2 → 清洗 2 → 假设检验 1 → 主分析脚本 2 → 报告 2 → 校验收尾 2。大表用脚本汇总，不整表粘贴。
+64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤13 次：读契约与数据 2 → 清洗 2 → 实验单位与路由 2 → 主分析 2 → 报告 2 → 自动复核与收尾 2。大表只让脚本读取，模型看摘要。
 
 ## 7. 最小调用示例（示意，非正式案例结果）
 
-两组各 12 个样本，Shapiro p=0.21/0.18、Levene p=0.34 → 选独立 t 检验。`analysis.py` 输出 `t(22)=2.31, p=0.0306, d=0.94, 95% CI [0.07,1.81]`。报告写"观察到组间差异（d=0.94），效应量偏大但样本量小，需独立重复验证"，并把该行作为 `evidence.quote`。
+若每个实验单位有 3 次技术读数，先对单位内读数求均值，再以单位均值做两组 Welch 检验；独立样本量是单位数而非读数总数。`stats.json` 记录两组单位级 $n$/均值/SD/SEM/CI 和 Welch 统计量，`stats_check.py` 从单位级分析表重算一致后，报告才写结论。
