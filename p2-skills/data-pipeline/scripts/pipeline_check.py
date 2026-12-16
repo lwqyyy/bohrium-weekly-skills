@@ -2,7 +2,9 @@
 """多步骤流水线独立核验：五段产物、检查点哈希、上游关系与报告数字绑定。
 用法：python3 scripts/pipeline_check.py --result /app/output/result.json [--outdir /app/output]
 纯标准库。核验真实文件，不接受文字自述代替产物。"""
-import argparse, csv, hashlib, json, os, re, sys
+import argparse, csv, hashlib, json, math, os, re, sys
+import numpy as np
+from scipy import stats as sps
 
 STAGES = ("ingest", "clean", "analyze", "visualize", "report")
 DONE = {"complete", "completed", "skipped_verified"}
@@ -20,6 +22,107 @@ def entries(x):
     if isinstance(x, dict):
         return [dict(v, id=k) if isinstance(v, dict) else {"id": k, "value": v} for k, v in x.items()]
     return x if isinstance(x, list) else []
+
+
+def read_csv(path):
+    with open(path, newline="", encoding="utf-8-sig") as f: return list(csv.DictReader(f))
+
+
+def number(value):
+    if value is None or str(value).strip() == "": return None
+    try:
+        x = float(value); return x if math.isfinite(x) else None
+    except (TypeError, ValueError): return None
+
+
+def close(a, b):
+    try: return math.isclose(float(a), float(b), rel_tol=2e-3, abs_tol=1e-8)
+    except (TypeError, ValueError): return False
+
+
+def verify_builtin(spec, outdir, analysis, violations):
+    steps = entries(spec.get("steps")); by_kind = {str(s.get("kind") or s.get("id")): s for s in steps}
+    if not any(s.get("builtin") for s in steps): return
+    clean_step = by_kind.get("clean")
+    if clean_step and os.path.exists(os.path.join(outdir, "raw.csv")):
+        raw = read_csv(os.path.join(outdir, "raw.csv")); quality = json.load(open(os.path.join(outdir, "quality.json"), encoding="utf-8"))
+        if quality.get("rows_input") != len(raw): violations.append("清洗 rows_input 与 raw.csv 不符")
+        seen, duplicates = set(), 0
+        for row in raw:
+            key = json.dumps({k: v for k, v in row.items() if k != "_source_row"}, sort_keys=True)
+            if key in seen: duplicates += 1
+            seen.add(key)
+        if quality.get("duplicates_excluded") != (duplicates if clean_step.get("duplicates") == "exclude_exact" else 0):
+            violations.append("精确重复排除数与 raw.csv 复算不符")
+    analyze_step = by_kind.get("analyze")
+    if not analyze_step or not analyze_step.get("builtin") or not os.path.exists(os.path.join(outdir, "cleaned.csv")): return
+    rows = read_csv(os.path.join(outdir, "cleaned.csv")); actual = {r.get("result_id"): r.get("value") for r in entries((analysis or {}).get("results"))}
+    method = analyze_step.get("method", "descriptive"); expected = {}
+    gc, vc = analyze_step.get("group_column"), analyze_step.get("value_column")
+    groups = [str(g) for g in analyze_step.get("groups") or sorted({str(r.get(gc)) for r in rows})]
+    alpha = float(analyze_step.get("alpha", .05))
+    def arrays(): return [np.array([number(r.get(vc)) for r in rows if str(r.get(gc)) == g and number(r.get(vc)) is not None]) for g in groups]
+    if method in ("descriptive", "welch_t", "student_t", "anova", "kruskal"):
+        vals = arrays()
+        for g, x in zip(groups, vals):
+            n = len(x); mean = float(np.mean(x)); sd = float(np.std(x, ddof=1)) if n > 1 else None; sem = sd / math.sqrt(n) if sd is not None else None
+            expected.update({f"n_{g}": n, f"mean_{g}": mean, f"sd_{g}": sd, f"sem_{g}": sem})
+            if n > 1:
+                crit = sps.t.ppf(1 - alpha / 2, n - 1); expected[f"ci95_lower_{g}"] = mean - crit * sem; expected[f"ci95_upper_{g}"] = mean + crit * sem
+        if method in ("welch_t", "student_t"):
+            test = sps.ttest_ind(*vals, equal_var=method == "student_t"); estimate = np.mean(vals[0]) - np.mean(vals[1]); nx, ny = map(len, vals)
+            sp2 = ((nx - 1) * np.var(vals[0], ddof=1) + (ny - 1) * np.var(vals[1], ddof=1)) / (nx + ny - 2)
+            expected.update({"test_p": test.pvalue, "test_statistic": test.statistic, "mean_difference": estimate,
+                             "hedges_g": (1 - 3 / (4 * (nx + ny) - 9)) * estimate / math.sqrt(sp2) if sp2 > 0 else None})
+        elif method == "anova":
+            test = sps.f_oneway(*vals); allv = np.concatenate(vals); grand = np.mean(allv)
+            ssb = sum(len(x) * (np.mean(x) - grand) ** 2 for x in vals); sst = np.sum((allv - grand) ** 2)
+            expected.update({"test_p": test.pvalue, "test_statistic": test.statistic, "eta_squared": ssb / sst})
+        elif method == "kruskal":
+            test = sps.kruskal(*vals); n = sum(map(len, vals)); k = len(vals)
+            expected.update({"test_p": test.pvalue, "test_statistic": test.statistic, "epsilon_squared": (test.statistic - k + 1) / (n - k)})
+    elif method == "paired_t":
+        pair = analyze_step.get("pair_column"); pairs = {}
+        for row in rows:
+            key = (str(row.get(pair)), str(row.get(gc))); value = number(row.get(vc))
+            if key in pairs: violations.append(f"重复 pair-condition 未被拦截：{key}")
+            if value is not None: pairs[key] = value
+        common = sorted({pid for pid, _ in pairs if (pid, groups[0]) in pairs and (pid, groups[1]) in pairs})
+        d = np.array([pairs[(pid, groups[0])] - pairs[(pid, groups[1])] for pid in common]); test = sps.ttest_1samp(d, 0); sd = np.std(d, ddof=1)
+        expected.update({"n_pairs": len(d), "mean_difference": np.mean(d), "test_statistic": test.statistic, "test_p": test.pvalue,
+                         "cohen_dz": np.mean(d) / sd if sd > 0 else None})
+    elif method in ("pearson", "spearman"):
+        xf, yf = analyze_step.get("x"), analyze_step.get("y"); pairs = [(number(r.get(xf)), number(r.get(yf))) for r in rows]
+        pairs = [(x, y) for x, y in pairs if x is not None and y is not None]; x, y = np.array(pairs).T
+        test = sps.pearsonr(x, y) if method == "pearson" else sps.spearmanr(x, y)
+        expected.update({"n_pairs": len(x), "correlation": test.statistic, "test_p": test.pvalue})
+    for rid, value in expected.items():
+        if rid not in actual: violations.append(f"分析结果缺 {rid}")
+        elif value is None:
+            if actual[rid] is not None: violations.append(f"分析结果 {rid} 应为 null")
+        elif not close(actual[rid], value): violations.append(f"分析结果 {rid} 与 cleaned.csv 复算不符")
+    figure_step = by_kind.get("visualize"); figure_path = os.path.join(outdir, "figure-data.json")
+    if figure_step and figure_step.get("builtin") and os.path.exists(figure_path):
+        figure = json.load(open(figure_path, encoding="utf-8")); typ = figure_step.get("type", "grouped_bar")
+        if typ == "grouped_bar":
+            for group in figure.get("groups") or []:
+                name = group.get("name"); rid = f"mean_{name}"
+                if group.get("mean_result_id") != rid or not close(group.get("mean"), actual.get(rid)): violations.append("分组柱状图均值未绑定分析结果")
+                ci = group.get("ci95") or [None, None]
+                for value, suffix in zip(ci, ("ci95_lower", "ci95_upper")):
+                    if value is not None and not close(value, actual.get(f"{suffix}_{name}")): violations.append("分组柱状图 CI 未绑定分析结果")
+        elif typ == "scatter":
+            xf, yf = figure_step.get("x"), figure_step.get("y")
+            expected_points = [{"source_row": r.get("_source_row"), "x": number(r.get(xf)), "y": number(r.get(yf))} for r in rows]
+            expected_points = [p for p in expected_points if p["x"] is not None and p["y"] is not None]
+            if figure.get("points") != expected_points: violations.append("散点图数据与 cleaned.csv 不符")
+        elif typ == "histogram":
+            vals = [number(r.get(vc)) for r in rows]; vals = [x for x in vals if x is not None]; counts, edges = np.histogram(vals, bins=figure_step.get("bins", 10))
+            if figure.get("values") != vals or figure.get("counts") != counts.astype(int).tolist() or not np.allclose(figure.get("bin_edges") or [], edges): violations.append("直方图与 cleaned.csv 复算不符")
+        elif typ == "box":
+            for group in figure.get("groups") or []:
+                vals = [number(r.get(vc)) for r in rows if str(r.get(gc)) == group.get("name") and number(r.get(vc)) is not None]
+                if group.get("values") != vals: violations.append("箱线图数据与 cleaned.csv 不符")
 
 
 def main():
@@ -98,6 +201,9 @@ def main():
                 v.append("最近一次运行记录的步骤与 state.json 不一致")
         m["actual_runs"] = len(runs)
     results = {str(x.get("result_id") or x.get("id")): x.get("value") for x in entries((analysis or {}).get("results"))}
+    if spec:
+        try: verify_builtin(spec, a.outdir, analysis, v)
+        except Exception as exc: v.append(f"内置流水线复算失败：{exc}")
     if not results:
         v.append("analysis-results.json 未提供带 result_id 的结果")
     binds = entries(bindings)
