@@ -2,10 +2,16 @@
 """学术 PPT 类 Skill 的机械核验：pptx 可打开、页结构/备注/证据映射齐全、字号与溢出检查。
 用法：python3 scripts/ppt_check.py --result /app/output/result.json [--pptx /app/output/deck.pptx]
 用 zipfile 直接解析 OOXML，不依赖 python-pptx。纯标准库。"""
-import argparse, hashlib, json, os, re, subprocess, sys, unicodedata, zipfile
+import argparse, ast, hashlib, json, math, operator, os, re, subprocess, sys, unicodedata, zipfile
 import xml.etree.ElementTree as ET
 
 NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+SAFE_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+            ast.Div: operator.truediv, ast.Pow: operator.pow, ast.Mod: operator.mod}
+SAFE_FUNCS = {"abs": abs, "sqrt": math.sqrt, "log": math.log, "log10": math.log10,
+              "exp": math.exp, "pow": pow, "min": min, "max": max, "round": round}
+RESULT_ROLES = {"result", "results", "finding", "conclusion"}
+OWN_KINDS = {"own_experiment", "own_method", "derived"}
 
 
 def norm(text):
@@ -20,6 +26,47 @@ def source_pages(path):
 
 def sha256(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def safe_eval(expr, inputs):
+    tree = ast.parse(str(expr), mode="eval")
+    def ev(node):
+        if isinstance(node, ast.Expression): return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)): return float(node.value)
+        if isinstance(node, ast.Name):
+            if node.id not in inputs: raise ValueError(f"unknown derived input: {node.id}")
+            return float(inputs[node.id])
+        if isinstance(node, ast.BinOp) and type(node.op) in SAFE_OPS:
+            return SAFE_OPS[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = ev(node.operand); return value if isinstance(node.op, ast.UAdd) else -value
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in SAFE_FUNCS:
+            return SAFE_FUNCS[node.func.id](*[ev(a) for a in node.args])
+        raise ValueError(f"unsupported expression node: {type(node).__name__}")
+    return ev(tree)
+
+
+def round_derived(value, rounding):
+    if rounding is None: return value
+    if isinstance(rounding, int): return round(value, rounding)
+    if rounding == "significant":
+        if value == 0: return 0.0
+        return round(value, 3 - int(math.floor(math.log10(abs(value)))) - 1)
+    raise ValueError(f"unsupported rounding: {rounding}")
+
+
+def value_text(value):
+    if isinstance(value, dict): return str(value.get("raw") or value.get("text") or value.get("value") or "")
+    return str(value)
+
+
+def core_parts(path):
+    result = {}
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            if re.match(r"ppt/(slideMasters|slideLayouts|theme)/", name):
+                result[name] = hashlib.sha256(z.read(name)).hexdigest()
+    return result
 
 
 def pptx_stats(path):
@@ -126,10 +173,21 @@ def main():
                         if not norm(quote) or norm(quote) not in norm(source_text[page - 1]):
                             v.append(f"第{i}页 quote 不在 {src} 第{page}页")
                         for value in evidence.get("values") or []:
-                            if norm(value) not in norm(quote) and norm(value) not in norm(source_text[page - 1]):
-                                v.append(f"第{i}页关键值 {value} 不在证据页")
+                            if norm(value_text(value)) not in norm(quote) and norm(value_text(value)) not in norm(source_text[page - 1]):
+                                v.append(f"第{i}页关键值 {value_text(value)} 不在证据页")
                     except Exception as exc:
                         v.append(f"第{i}页证据源不可读：{exc}")
+                role = str(p.get("role") or "").lower()
+                kinds = [e.get("kind") for e in evidence_items if isinstance(e, dict) and e.get("kind")]
+                if role in RESULT_ROLES and kinds and not any(k in OWN_KINDS for k in kinds):
+                    v.append(f"第{i}页 {role} 角色仅有 {sorted(set(kinds))} 证据，无本文实验/方法/推导支撑")
+                for derived in p.get("derived") or []:
+                    try:
+                        computed = safe_eval(derived.get("expression"), derived.get("inputs") or {})
+                        if round_derived(computed, derived.get("rounding")) != round_derived(float(derived.get("value")), derived.get("rounding")):
+                            v.append(f"第{i}页 derived 值 {derived.get('value')} 与复算 {computed} 不符")
+                    except Exception as exc:
+                        v.append(f"第{i}页 derived 复核失败：{exc}")
                 if i <= len(slides):
                     text = slides[i - 1]["text"]
                     values = p.get("values") or p.get("expected_values") or []
@@ -141,6 +199,18 @@ def main():
                         if val is not None and str(val) not in text:
                             v.append(f"第{i}页缺金标准关键值：{val}")
             m["planned_pages"] = len(pp)
+            required = [str(x).lower() for x in plan.get("required_roles") or []]
+            roles = [str(p.get("role") or "").lower() for p in pp]
+            for role in required:
+                if role not in roles:
+                    v.append(f"缺必需主线角色：{role}")
+            if plan.get("base") and pptx and os.path.exists(resolve(pptx)):
+                base = plan["base"]
+                if not os.path.isabs(base): base = os.path.join(os.path.dirname(full_plan), base)
+                if os.path.exists(base):
+                    base_parts = core_parts(base); out_parts = core_parts(resolve(pptx))
+                    missing = [n for n in base_parts if out_parts.get(n) != base_parts[n]]
+                    if missing: v.append(f"模板核心部件未保留：{missing[:5]}")
         except (FileNotFoundError, json.JSONDecodeError) as e:
             v.append(f"slide_plan 不可读：{e}")
     complete = r.get("case_status") == "complete" or r.get("status") == "complete"
@@ -155,8 +225,20 @@ def main():
             render_status = (audit.get("render") or {}).get("status")
             if complete and render_status != "verified":
                 v.append(f"complete 但真实渲染状态为 {render_status}")
+            previews = (audit.get("render") or {}).get("previews") or []
+            for preview in previews:
+                fp = preview.get("file")
+                if not fp or not os.path.exists(resolve(fp)):
+                    v.append(f"渲染预览不存在：{fp}")
+                elif preview.get("sha256") and preview["sha256"] != sha256(resolve(fp)):
+                    v.append(f"渲染预览哈希不符：{fp}")
+            if slides and previews and len(previews) != len(slides):
+                v.append(f"逐页预览数 {len(previews)} 与页数 {len(slides)} 不一致")
         except Exception as exc:
             v.append(f"audit.json 不可读：{exc}")
+    visual_review = r.get("visual_review") or {}
+    if complete and visual_review.get("status") != "passed":
+        v.append("complete 但逐页视觉检查未通过（visual_review.status 应为 passed）")
     export = r.get("export") or r.get("artifacts", {}).get("pdf") or r.get("pdf")
     if complete and not export:
         v.append("complete 但缺少真实导出件（PDF/PNG）")
