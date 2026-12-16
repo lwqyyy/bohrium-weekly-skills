@@ -1,60 +1,70 @@
 ---
 name: research-stats-interpretation
-description: 统计分析与结果解读：识别实验单位与依赖结构，预声明检验、方向、效应量、CI 和多重校正，输出机器可读统计结果，并从分析表独立重算检验统计量、自由度、p 值与效应量。用于可复跑、口径一致的科研统计分析。Use when performing reproducible research statistics with experimental-unit routing, predeclared methods, effect sizes, confidence intervals and independent test-level numerical verification.
+description: 统计分析与结果解读：用规格驱动脚本完成数据清洗、描述统计、推断统计、效应量与置信区间，识别实验单位和配对结构，独立复算检验、Holm 校正及清洗排除账。用于可复跑、可核验的科研统计分析。Use when executing reproducible research statistics with cleaning accountability, predeclared methods, effect sizes, confidence intervals and independent numerical verification.
 ---
 
-# 统计分析与结果解读（设计先行 · 方法预声明 · 检验级复算）
+# 统计分析与结果解读（真实执行 · 清洗可追踪 · 数值独立复算）
 
-**Quick start (EN)**: read `/input/case.json` + `task.md` → clean with an explicit sample-accounting trail → identify experimental units and estimand → predeclare the method and reporting conventions → generate `stats.json`, `stats_report.md` and `result.json` → independently recompute with `stats_check.py` → `finalize.py`.
+**Quick start (EN)**: read `/input/case.json` + `task.md` → freeze `analysis_spec.json` → run `analyze.py` → inspect `stats.json` and `stats_report.md` → independently verify with `stats_check.py` → complete the dynamic contract and run `finalize.py`.
 
-## 1. 设计、口径与边界
+## 1. 设计与边界
 
-区分独立个体、技术重复、配对、重复测量和嵌套。技术重复先单位内汇总，不能扩大独立 $n$；配对按单位 ID 对齐；重复个体不能靠行去重解决。字段单位、分组含义或估计对象不明时写 `missing_information`，不静默假设。SQLite 仅做只读 schema 检查与 SELECT。
+区分独立个体、技术重复、配对、重复测量和嵌套。技术重复先按预声明规则在单位内汇总，不能扩大独立 $n$；重复个体不能靠行去重解决。字段单位、分组含义或估计对象不明时写 `missing_information`，不静默假设。SQLite 仅允许一条只读 SELECT/WITH 查询。
 
-## 2. Workflow
+支持的实际运行方法：`welch_t`、`student_t`、`paired_t`、`mann_whitney`、`anova`（可做 Holm 事后比较）、`chi_square` 和 `fisher`（2×2）。**Welch ANOVA 当前明确拒绝，不得退回普通 ANOVA 冒充。**其他设计或模型不适用时标 `partial/blocked`，不硬算。
 
-1. **读契约与清洗**：确认输出字段、统计问题、单位和数据字典；记录缺失、异常、重复及每项分析实际排除的观测数，缺失/非数值绝不当 0。
-2. **判定设计与前提**：明确实验单位、估计对象、组数、配对/独立、变量类型、样本量、零方差、分布和方差诊断。Levene/Shapiro 是诊断证据，不是机械切换开关。
-3. **预声明分析**：在运行推断前固定方法、组序与差值方向、双侧/单侧、alpha、多重校正、效应量、CI 类型与实际意义阈值。**不得因某方法给出更小 p 值而换方法。**
-4. **方法路由**：两组独立连续变量默认 Welch；配对用配对 t/Wilcoxon；多组用 ANOVA/Welch ANOVA/Kruskal 并做预声明的事后校正；分类变量用卡方/Fisher；重复测量/嵌套需相关结构模型，无法正确建模时说明限制。
-5. **效应量与 CI 口径**：Welch/独立两组用均值差 CI + pooled-SD Hedges’ g；配对用配对差值 CI 与配对效应量；Mann–Whitney 用 rank-biserial；ANOVA 用 $\eta^2$，Kruskal 用 $\epsilon^2$，分类用 Cramér’s V。区间不能计算时保留 null 并说明，不编造。
-6. **机器可读输出** `stats.json`：声明数据路径、分组/值列、每组 $n$/均值/SD/SEM/CI，检验方法、统计量、自由度、p 值、效应量类型与值、检验级 CI；保存代码、版本、种子与中间结果。
-7. **检验级独立复算**：`stats_check.py` 从分析表重算描述统计及声明的检验，比较统计量、自由度、p 值和适用效应量；不一致不得 complete。
-8. **覆盖矩阵与解释**：报告逐项覆盖缺失/异常/重复、统计假设、图表选择、代码运行、数据库字段与单位；每项有产物或标不适用。结论绑定方法、$n$、点估计、CI、效应量和 p 值；不显著≠无效，显著≠实际重要，关联≠因果。
-9. **交付**：按契约写 `result.json`，证据逐字引用分析输出，`finalize.py` 收尾。
+## 2. 可执行流程
+
+1. **读契约与数据字典**：确认 `output_contract`、统计问题、字段、单位、实验单位和估计对象。
+2. **冻结 `analysis_spec.json`**：声明 `data / method / groups / alpha / duplicate_policy / multiple_comparison / seed`；组间分析声明 `group_column / value_column`，配对另加 `pair_column`，分类分析声明 `table` 或 `row_column / column_column`。方法、组序、差值方向、CI 和多重校正必须在看推断结果前固定，不得按较小 p 值换方法。
+3. **真实运行**：
+
+   ```bash
+   python scripts/analyze.py --spec /app/work/analysis_spec.json --outdir /app/output
+   ```
+
+   支持 CSV/TSV/只读 SQLite。运行器统计缺失、非数值、非有限值、完全重复行和 IQR 异常值；异常值只标记、不自动删除。`duplicate_policy` 只能是 `keep` 或有科学依据的 `exclude_exact_rows`。
+4. **检查分析表与排除账**：`cleaned.csv` 保存重复策略后的数据；`quality.json` 记录原始行数、重复数、排除数和字段质量。每项分析另记有效观测、排除原因和最终样本数；缺失或非数值绝不当 0。
+5. **描述与推断**：`stats.json` 由脚本生成，包含组级 $n$/均值/SD/SEM/中位数/CI，以及检验统计量、自由度、p 值、效应量和检验级 CI。Welch/Student 使用 pooled-SD Hedges’ g；配对使用 Cohen’s $d_z$；Mann–Whitney 使用 rank-biserial；ANOVA 使用 $\eta^2$；分类使用 Cramér’s V 或 odds ratio。无法定义的区间保留 `null`。
+6. **配对与多组**：配对必须按 pair ID 唯一对齐，重复 pair-condition 直接失败；描述统计基于完整配对观测。ANOVA 预声明 `multiple_comparison=holm` 时，输出全部两两 Student t 原始 p 值、Hedges’ g 和 Holm 校正结果。
+7. **独立复核**：
+
+   ```bash
+   python scripts/stats_check.py --result /app/output/result.json --outdir /app/output
+   ```
+
+   检查器不导入运行器的计算函数，直接读取原始数据、规格和清洗表，复算清洗账、描述统计、检验级 CI、统计量、自由度、p 值、效应量及 Holm 校正，并核对数据/规格哈希。
+8. **解释与交付**：`stats_report.md` 绑定实际结果；结论写清方法、$n$、点估计、CI、效应量和 p 值。不显著≠无效，显著≠实际重要，关联≠因果。按契约补齐 `result.json`，`finalize.py` 收尾。
 
 ## 3. 状态语义
 
-`complete` 要求契约齐全、设计与方法匹配、所需统计环节完整、检验级复算一致。样本不足、组内零方差、字段口径不明或方法不适用时标 `blocked/partial`，说明限制，不硬算。所有数字必须能回指分析脚本和中间结果。
+`case_status=complete` 仅当 设计与方法匹配、所需统计环节完整、独立复算零违规。样本不足、组内零方差、重复配对键、字段口径不明或方法不支持时标 `partial/blocked`，写明原因，不可计算项为 `null`。任何篡改或不一致都不得通过修改检查器来消除。
 
-## 4. Validation（至少 8 项）
+## 4. Validation
 
 1. 契约字段与交付文件齐全；
 2. 实验单位、技术重复、配对和估计对象处理正确；
-3. 方法、方向、alpha、效应量与校正在计算前已预声明；
-4. 方法与变量类型、组数、设计和分布匹配；
-5. 描述统计、统计量、自由度、p 值、效应量和 CI 齐全且口径一致；
-6. `stats_check.py` 独立重算检验通过，多重比较校正正确；
-7. 官方关键字段覆盖矩阵完整，代码、版本、种子和中间结果可复跑；
+3. 方法、组序、方向、alpha、效应量和校正在计算前预声明；
+4. 缺失/重复/异常值及每项分析排除账闭合；
+5. 描述统计、检验统计量、自由度、p 值、效应量和 CI 与复算一致；
+6. 配对 ID 唯一对齐，多重比较族与 Holm 校正正确；
+7. 数据/规格哈希、代码、版本、种子和中间结果可复跑；
 8. 解释不夸大，单位和有效数字符合数据字典。
 
-## 5. Failure modes
+## 5. 失败处理
 
 | 症状 | 动作 |
 |-|-|
-| 技术重复冒充独立样本 | 单位内汇总后按实验单位分析 |
-| 三组误用两样本 t | 改多组方法并做预声明校正 |
-| 根据 p 值大小换方法 | 回预声明方法，保留原分析记录 |
-| 配对数据按独立分析 | 按单位 ID 配对后重算 |
-| 零方差/样本不足 | 标 partial/blocked，p 等不可算项为 null |
-| 字段单位/估计对象不明 | 写 missing_information，不硬算 |
-| 复算不一致 | 修真实分析或报告，不修改检查器迎合结果 |
-| 预算将尽 | 保存 stats.json、中间结果与报告，status=partial |
+| 技术重复冒充独立样本 | 按预声明规则先汇总到实验单位 |
+| 三组误用两组 t | 改 ANOVA 并按需预声明 Holm |
+| 配对 ID 重复或缺失 | 停止并报告，不按独立样本替代 |
+| Welch ANOVA 请求 | 明确不支持，不路由到普通 ANOVA |
+| 零方差/样本不足 | 标 partial，p 等不可算项为 null |
+| 清洗或数值复算不一致 | 修真实上游产物后重跑，不迎合检查器 |
+| 预算将尽 | 保存 stats、质量账、运行日志与报告，status=partial |
 
-## 6. 预算
+## 6. 预算与自测
 
-64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤13 次：读契约与清洗 3 → 设计与预声明 2 → 主分析 2 → 报告与覆盖矩阵 2 → 检验级复算 2 → 收尾 1。大表由脚本读取，模型只看摘要。
+64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤13 次：读契约与规格 3 → 运行 2 → 清洗与统计复核 3 → 报告解释 2 → 收尾 1。大表由脚本处理，模型只看摘要。
 
-## 7. 最小调用示例（示意，非正式案例结果）
-
-两组单位级观测预声明 Welch、第一组减第二组、双侧 alpha=0.05、Hedges’ g。`stats.json` 保存统计量和效应量类型；`stats_check.py` 从分析表重算 Welch 统计量、自由度、p 值和 g。若篡改 p 值，检查器必须报错，修正后才允许 complete。
+`python scripts/analyze.py --self-test` 使用合成数据验证 Welch/Student、配对、ANOVA+Holm、卡方/Fisher、清洗账、错误拦截和零方差状态。合成测试不冒充平台正式案例结果。
