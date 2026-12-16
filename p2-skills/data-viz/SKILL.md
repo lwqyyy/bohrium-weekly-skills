@@ -1,62 +1,65 @@
 ---
 name: research-data-visualization
-description: 科研数据可视化：建立图件任务卡和数据—视觉映射，真实导出 SVG/PDF/PNG，独立复算聚合值、显著性与轴/色标范围，并直接核验 SVG 内的轴标目、单位、图例和面板编号。用于可复跑、可投稿的科研图件。Use when producing publication-ready scientific figures with source-faithful aggregates, independently recomputed significance and ranges, and actual SVG-content verification.
+description: 科研数据可视化：用规格驱动脚本真实绘制散点、折线、直方图、箱线图、分组柱状图与相关热图，导出 SVG/PDF/300dpi PNG，生成逐元素 figure_map，并独立复算数据、误差、显著性、轴与色标。Use when executing reproducible publication figures with long/wide tables, cleaning accountability, source-bound plot elements and final-size visual inspection.
 ---
 
-# 科研数据可视化（规格与实际图稿一致 · 显著性可复算 · 最终尺寸可读）
+# 科研数据可视化（真实出图 · 元素可追踪 · 数值与视觉双重验收）
 
-**Quick start (EN)**: read `/input/case.json` + `task.md` → write a figure brief and `figure_spec.json` → render real SVG/PDF/PNG → verify aggregates, actual SVG text, significance and ranges with `viz_check.py` → inspect final-size previews → write captions + `result.json` → `finalize.py`.
+**Quick start (EN)**: read `/input/case.json` + `task.md` → freeze `figure_spec.json` → run `visualize.py` → verify `figure_map.json` against source data with `viz_check.py` → inspect final-size PNGs → mark visual review passed → complete the dynamic contract and `finalize.py`.
 
-## 1. 原则
+## 1. 图件任务与数据边界
 
-每个视觉元素必须能追溯到源数据或真实检验。只有截图而无源数据时只给样式规格或标注 demo，不声称恢复数据。图注、统计方法与来源默认放图外；画布内保留轴标目、刻度、图例、面板编号、比例尺和必要标注。
+每图先写清研究问题、源字段、单位、实验单位、聚合、排除、变换、误差和显著性来源。只有截图而无源数据时只能给样式规格或标注 demo，不声称恢复数据。图注、统计方法与来源默认放图外；画布内保留必要轴标目、单位、图例、面板编号和标注。
 
-## 2. Workflow
+## 2. 规格与实际运行
 
-1. **读契约**：确认 `output_contract`、图件清单、导出格式与必须要素。
-2. **图件任务卡**：每图记录结论、源字段、单位、实验单位、聚合、排除、变换、误差和显著性来源。
-3. **固定 `figure_spec.json`**：除图型、字段映射、聚合和导出规格外，加入：
-   - `required_text`：轴标目、单位、图例系列、面板编号和必须数值；
-   - `significance`：方法、比较组、方向、p 值、alpha、校正与标记；
-   - `ranges`：轴/色标的源字段、变换、min/max；
-   - 多面板的单位、共享尺度与来源关系。
-4. **实际绘图与导出**：从源数据生成真实 SVG（可编辑文本）、PDF（嵌字体）与 PNG（≥300 dpi）。显著性只能来自实际检验；无检验不标星。
-5. **独立复算与实际内容核验**：`viz_check.py` 重算聚合值、$n$/SD/SEM/CI、显著性 p 值和轴/色标范围，并直接解析 SVG 文本，检查 required_text 是否真实出现。规格声明但图内缺失仍判不完整。
-6. **最终尺寸视觉检查**：逐图查看栅格预览，检查字体、CJK/特殊符号、线宽、溢出、裁切、遮挡与面板对齐；自动报告不能替代看图。
-7. **图注与复跑**：图注含对象、$n$、误差定义、显著性和单位；保存源码、输入哈希、版本、种子和逐图来源。
-8. **交付**：按契约写 `result.json`，绑定图稿、spec、caption、复算与视觉检查结论；`finalize.py` 收尾。
+`figure_spec.json` 声明：
 
-## 3. 状态语义
+- 全局 `data`、`data_policy.missing`（`exclude/fail`）、`data_policy.duplicates`（`keep/fail/exclude_exact`）、`export` 和随机种子；
+- 每图 `id/type/path/required_text`；支持 `scatter`、`line`、`histogram`、`box`、`grouped_bar`、`correlation_heatmap`；
+- 长表用 `x/y`、`group_column/value_column`；分组柱状图和箱线图可用 `wide_value_columns={组名:列名}`；相关热图用 `fields`；
+- `error=ci95/sd/sem/none`、显著性方法/比较组/方向/alpha、坐标变换和范围；
+- 散点/折线可用 `facet`、`panel_labels` 和 `share_scales`；散点颜色用 `color/color_range/cmap`。
 
-`case_status=complete` 仅当 契约齐全、图稿真实、规格与实际 SVG 一致、聚合/显著性/范围复算通过、最终尺寸检查通过。源数据缺列、单位不明或统计依据缺失时写 `missing_information`，不编数值或显著性。
+```bash
+python scripts/visualize.py --spec /app/work/figure_spec.json --outdir /app/output
+```
 
-## 4. Validation（至少 8 项）
+运行器真实生成每图 SVG（可编辑文本）、PDF（Type-42 字体）和 PNG（默认至少 300 dpi），同时输出图注、`figure_map.json`、`run.json` 和基础 `result.json`。默认采用 Okabe–Ito 色板，并用点形/线型提供冗余编码；检测到本机 CJK 字体时优先使用。
 
-1. 契约字段与图件清单齐全（finalize.py）；
-2. 图型与研究问题匹配，任务卡和映射完整；
-3. 聚合值、$n$、误差与范围经源数据独立复算；
-4. SVG 实际包含轴标目、单位、图例、面板编号和必要数值；
-5. 显著性方法适用、p 值与标记经复算一致；
-6. SVG/PDF/PNG 真实存在，分辨率、字体与可编辑文本合规；
-7. 多面板尺度与图例关系正确，最终尺寸无缺字、溢出、裁切或遮挡；
-8. 图注完整，代码、版本、种子与输入哈希可复跑。
+## 3. figure_map：核对实际图，而非只核对规格
 
-## 5. Failure modes
+每图记录实际源行号、缺失排除数、点坐标、线系列、直方图计数、箱线图原始值、柱高、误差线、组级 $n$/均值/SD/SEM/CI、显著性 p 值与标记、实际轴范围、共享尺度、色标和导出文件哈希。图注由这些实际结果生成。
 
-| 症状 | 动作 |
-|-|-|
-| spec 正确但图内缺轴单位/图例 | 修改真实图稿，不仅改 spec |
-| 显著性 p 值或星号不符 | 重跑检验并修正图稿与图注 |
-| 轴/色标截断或与源数据不符 | 重算范围并重新导出 |
-| 多面板同单位却尺度漂移 | 统一声明范围；不同单位保留局部轴 |
-| 中文/特殊符号缺失 | 修字体链后重新导出并复看 |
-| 最终尺寸文字被裁 | 调画布/边距后重新做视觉检查 |
-| 预算将尽 | 保存图件、spec 和复算报告，status=partial |
+对数轴含非正值必须失败；缺失和重复按预声明策略处理，不补零或静默去重。类别超过 `max_categories`、CI 组样本不足、不支持的分面/图型或字体缺失时明确报告，不靠缩小字号或省略数据掩盖。
 
-## 6. 预算
+## 4. 独立复核与视觉检查
 
-64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤14 次：读契约与数据 2 → 任务卡/spec 2 → 绘图导出 3 → 独立复算与 SVG 核验 2 → 最终尺寸检查 2 → 图注与收尾 2。图像通过工具查看，不粘贴 base64。
+```bash
+python scripts/viz_check.py --result /app/output/result.json --outdir /app/output
+```
 
-## 7. 最小调用示例（示意，非正式案例结果）
+检查器不导入运行器计算函数，直接读取原始数据、规格、映射和导出文件，复算清洗账、点/柱/箱/直方图/相关矩阵、误差、显著性、轴和色标，并核对 SVG 实际文本、PNG 尺寸/DPI 和文件哈希。规格声明但图内缺失、map 与源数据或文件不一致均判违规。
 
-`figure_spec.json` 要求 SVG 含 `Value (a.u.)` 并声明 A/B 的 Welch p 值。若 SVG 缺该轴标目或 p 值被篡改，`viz_check.py` 均报错；修正图稿并复算通过后，再做最终尺寸视觉检查，才标 complete。
+自动检查通过后逐图查看最终尺寸 PNG：字体、CJK/特殊符号、刻度、线宽、溢出、裁切、遮挡、面板对齐及灰度可区分性。只有实际复看后，才将 `visual_check.status` 改为 `passed` 并将 `case_status` 改为 `complete`；否则保持 `partial`。
+
+## 5. 图注与解释
+
+图注写对象、$n$、单位和误差定义；显著性写方法、比较、p 值/阈值和标记，不把 ns 解释为无效。只有源数据包含真实检验或预声明方法时才标星。按动态契约补齐 `result.json`，保存源码、输入/规格哈希、版本和种子，`finalize.py` 收尾。
+
+## 6. Validation
+
+1. 契约字段与图件清单齐全；
+2. 图型、长/宽表映射和研究问题匹配；
+3. 缺失、非数值、非有限值和重复记录账闭合；
+4. 实际点、柱、误差、CI、直方图、箱线图和相关矩阵与源数据一致；
+5. 显著性方法、p 值和标记独立复算一致；
+6. SVG 轴标目/单位/图例/面板文本真实存在，轴和色标范围正确；
+7. PNG/PDF/SVG 真实可读，DPI、字体、文件哈希和图注完整；
+8. 最终尺寸视觉检查实际完成，完整状态与检查结果一致。
+
+## 7. 预算与自测
+
+64 请求 / 900 秒 / 16384 tokens。每案例目标 ≤14 次：读契约与数据 2 → 任务卡/spec 2 → 出图导出 3 → 数值与 SVG 核验 2 → 最终尺寸检查 2 → 图注与收尾 2。大表由脚本处理，图像通过工具查看，不粘贴 base64。
+
+`python scripts/visualize.py --self-test` 用合成数据覆盖六类图、长/宽表、缺失/重复、分面共享尺度、真实三格式导出、中文文本、显著性/柱高/色标篡改拦截及非正对数轴。技术自测不冒充平台案例结果，也不自动宣称视觉通过。
