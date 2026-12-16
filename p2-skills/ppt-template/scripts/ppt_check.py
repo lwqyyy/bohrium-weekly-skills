@@ -1,186 +1,183 @@
 #!/usr/bin/env python3
-"""模板适配核验：slide→layout 继承、全册格式报告、图片等比与导出件页数。
-用法：python3 scripts/ppt_check.py --result /app/output/result.json [--outdir /app/output]
-直接解析 OOXML；图片原始尺寸使用 Pillow（不可用时明确跳过比例检查）。"""
-import argparse, hashlib, json, os, posixpath, re, subprocess, sys, zipfile
+"""Independent source/OOXML/format/render verification for template adaptation.
+python ppt_check.py --result /app/output/result.json --outdir /app/output
+"""
+import argparse, hashlib, io, json, os, posixpath, re, subprocess, sys, unicodedata, zipfile
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
-def package_parts(path):
-    z = zipfile.ZipFile(path)
-    patterns = (r"ppt/slideMasters/[^/]+\.xml", r"ppt/slideLayouts/[^/]+\.xml", r"ppt/theme/[^/]+\.xml")
-    return {name: hashlib.sha256(z.read(name)).hexdigest() for name in z.namelist()
-            if any(re.fullmatch(pattern, name) for pattern in patterns)}
+def sha256(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+def sha256_bytes(data): return hashlib.sha256(data).hexdigest()
+def norm(text): return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or ""))).replace("−", "-")
+def value_text(value):
+    if isinstance(value, dict): return str(value.get("raw") or value.get("text") or value.get("value") or "")
+    return str(value)
+def source_pages(path):
+    if str(path).lower().endswith(".pdf"):
+        return subprocess.check_output(["pdftotext", "-layout", str(path), "-"]).decode("utf-8").rstrip("\f").split("\f")
+    return Path(path).read_text(encoding="utf-8-sig").split("\f")
+def evidence_map(plan):
+    raw = plan.get("evidence") or {}
+    return {str(e.get("id") or e.get("evidence_id")): e for e in raw} if isinstance(raw, list) else raw
+def page_refs(page):
+    refs = page.get("evidence") or page.get("evidence_refs") or []
+    return [refs] if isinstance(refs, str) else list(refs)
+def template_parts(path):
+    with zipfile.ZipFile(path) as z:
+        pats = (r"ppt/slideMasters/[^/]+\.xml", r"ppt/slideLayouts/[^/]+\.xml", r"ppt/theme/[^/]+\.xml")
+        return {n: sha256_bytes(z.read(n)) for n in z.namelist() if any(re.fullmatch(p, n) for p in pats)}
 
 
-def pdf_pages(path):
-    return subprocess.check_output(["pdftotext", "-layout", str(path), "-"]).decode("utf-8").rstrip("\f").split("\f")
+def pptx_data(path):
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist()); slides = []
+        slide_names = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda n: int(re.search(r"slide(\d+)\.xml", n).group(1)))
+        for name in slide_names:
+            root = ET.fromstring(z.read(name)); text = " ".join(t.text or "" for t in root.iter(f"{{{A}}}t"))
+            rel_name = f"ppt/slides/_rels/{os.path.basename(name)}.rels"; rels = {}; layout = None; notes = None
+            if rel_name in names:
+                for rel in ET.fromstring(z.read(rel_name)):
+                    full = posixpath.normpath(posixpath.join("ppt/slides", rel.get("Target", "")))
+                    rels[rel.get("Id")] = (rel.get("Target"), full)
+                    if rel.get("Type", "").endswith("/slideLayout"): layout = full
+                    if rel.get("Type", "").endswith("/notesSlide"): notes = full
+            notes_text = ""
+            if notes in names:
+                notes_text = " ".join(t.text or "" for t in ET.fromstring(z.read(notes)).iter(f"{{{A}}}t"))
+            sizes = [int(x.get("sz")) / 100 for x in root.iter(f"{{{A}}}rPr") if x.get("sz")]
+            images = []
+            for pic in root.iter(f"{{{P}}}pic"):
+                blip = next(pic.iter(f"{{{A}}}blip"), None); ext = next((x for x in pic.iter(f"{{{A}}}ext") if x.get("cx") and x.get("cy")), None)
+                if blip is None or ext is None: continue
+                target = rels.get(blip.get(f"{{{R}}}embed"), (None, None))[1]
+                if target not in names: continue
+                data = z.read(target)
+                images.append({"part": target, "sha256": sha256_bytes(data), "data": data,
+                               "shown_ratio": int(ext.get("cx")) / int(ext.get("cy"))})
+            slides.append({"text": text, "layout": os.path.basename(layout or ""), "layout_part": layout,
+                           "notes": notes_text, "min_font": min(sizes) if sizes else None, "images": images})
+        return slides
+
+
+def validate_sources(plan, v):
+    sources = plan.get("sources") or {}; records = evidence_map(plan); cache = {}
+    for eid, record in records.items():
+        src, page = record.get("src"), record.get("page")
+        if src not in sources or not os.path.isfile(sources.get(src, "")):
+            v.append(f"证据 {eid} 源文件不可读"); continue
+        source = sources[src]
+        try:
+            if record.get("source_sha256") and record["source_sha256"] != sha256(source): v.append(f"证据 {eid} 源哈希不符")
+            if src not in cache: cache[src] = source_pages(source)
+            pages = cache[src]
+            if not isinstance(page, int) or not 1 <= page <= len(pages): v.append(f"证据 {eid} 物理页无效"); continue
+            quote = record.get("quote") or ""
+            if not norm(quote) or norm(quote) not in norm(pages[page - 1]): v.append(f"证据 {eid} quote 不在源页")
+            for value in record.get("values") or []:
+                text = value_text(value)
+                if norm(text) not in norm(quote) and norm(text) not in norm(pages[page - 1]): v.append(f"证据 {eid} 值不在源页")
+        except Exception as exc: v.append(f"证据 {eid} 读取失败：{exc}")
+    return records
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--result", default="/app/output/result.json")
-    ap.add_argument("--outdir", default="/app/output")
-    ap.add_argument("--pptx", default=None)
-    a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--result", default="/app/output/result.json"); ap.add_argument("--outdir", default="/app/output"); ap.add_argument("--pptx")
+    a = ap.parse_args(); resolve = lambda p: p if os.path.isabs(str(p)) else os.path.join(a.outdir, str(p)); v = []; m = {}
+    try: result = json.load(open(a.result, encoding="utf-8"))
+    except Exception as exc: print(json.dumps({"error": str(exc)}, ensure_ascii=False)); return 2
+    pptx = a.pptx or result.get("pptx") or (result.get("artifacts") or {}).get("pptx")
+    if not pptx or not os.path.exists(resolve(pptx)): print(json.dumps({"violations": ["可编辑 pptx 缺失"]}, ensure_ascii=False)); return 1
     try:
-        r = json.load(open(a.result, encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        print(json.dumps({"error": str(e)}, ensure_ascii=False)); sys.exit(2)
-    v, m, info = [], {}, []
-    complete = r.get("case_status") == "complete" or r.get("status") == "complete"
-    artifacts = r.get("artifacts", {})
-    resolve = lambda p: p if os.path.isabs(p) else os.path.join(a.outdir, p)
-    pptx = a.pptx or r.get("pptx") or artifacts.get("pptx")
-    if not pptx or not os.path.exists(resolve(pptx)):
-        v.append("可编辑 pptx 缺失")
-        print(json.dumps({"violations": v}, ensure_ascii=False, indent=2)); sys.exit(1)
-    try:
+        slides = pptx_data(resolve(pptx)); m["slides"] = len(slides); actual_pptx_hash = sha256(resolve(pptx))
+    except Exception as exc: print(json.dumps({"violations": [f"pptx 解析失败：{exc}"]}, ensure_ascii=False)); return 1
+    for i, slide in enumerate(slides, 1):
+        if slide["min_font"] and slide["min_font"] < 10: v.append(f"第{i}页存在 <10pt 字号")
+        if not slide["layout"]: v.append(f"第{i}页缺 slide→layout 关系")
+        if not slide["notes"]: v.append(f"第{i}页缺演讲备注")
         from PIL import Image
-    except ImportError:
-        Image = None
-        info.append("Pillow 不可用：跳过图片比例复算")
-    z = zipfile.ZipFile(resolve(pptx))
-    names = set(z.namelist())
-    slide_names = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
-                         key=lambda n: int(re.search(r"slide(\d+)\.xml", n).group(1)))
-    m["slides"] = len(slide_names)
-    layouts_seen = []
-    slide_texts = []
-    for idx, s in enumerate(slide_names, 1):
-        root = ET.fromstring(z.read(s))
-        slide_texts.append(" ".join(t.text or "" for t in root.iter(f"{{{A}}}t")))
-        rel_name = f"ppt/slides/_rels/{os.path.basename(s)}.rels"
-        rels = {}
-        layout = None
-        if rel_name in names:
-            for rel in ET.fromstring(z.read(rel_name)):
-                rels[rel.get("Id")] = rel.get("Target")
-                if rel.get("Type", "").endswith("/slideLayout"):
-                    layout = rel.get("Target")
-        if not layout:
-            v.append(f"第{idx}页缺 slide→layout 继承关系")
-        else:
-            part = posixpath.normpath(posixpath.join("ppt/slides", layout))
-            if part not in names:
-                v.append(f"第{idx}页 layout 目标不存在：{part}")
-            layouts_seen.append(os.path.basename(part))
-        sizes = [int(x.get("sz")) / 100 for x in root.iter(f"{{{A}}}rPr") if x.get("sz")]
-        if sizes and min(sizes) < 10:
-            v.append(f"第{idx}页存在 <10pt 字号")
-        for pic in root.iter(f"{{{P}}}pic"):
-            blip = next(pic.iter(f"{{{A}}}blip"), None)
-            ext = next((x for x in pic.iter(f"{{{A}}}ext") if x.get("cx") and x.get("cy")), None)
-            if blip is None or ext is None or Image is None:
-                continue
-            target = rels.get(blip.get(f"{{{R}}}embed"))
-            if not target:
-                continue
-            media = posixpath.normpath(posixpath.join("ppt/slides", target))
-            if media not in names:
-                continue
-            import io
+        for image in slide["images"]:
             try:
-                im = Image.open(io.BytesIO(z.read(media)))
-                original_ratio = im.width / im.height
-                shape_ratio = int(ext.get("cx")) / int(ext.get("cy"))
-                if abs(shape_ratio / original_ratio - 1) > 0.02:
-                    v.append(f"第{idx}页图片 {os.path.basename(media)} 被拉伸：原比例 {original_ratio:.3f}，页面 {shape_ratio:.3f}")
-            except Exception:
-                info.append(f"第{idx}页图片尺寸无法读取：{media}")
-    notes = [n for n in names if re.fullmatch(r"ppt/notesSlides/notesSlide\d+\.xml", n)]
-    if len(notes) < len(slide_names):
-        v.append(f"备注页数 {len(notes)} < 幻灯片页数 {len(slide_names)}")
-
-    tokens_path = r.get("design_tokens") or artifacts.get("design_tokens") or "design_tokens.json"
+                im = Image.open(io.BytesIO(image["data"])); ratio = im.width / im.height
+                if abs(image["shown_ratio"] / ratio - 1) > .02: v.append(f"第{i}页图片被拉伸：{image['part']}")
+            except Exception as exc: v.append(f"第{i}页图片不可读：{exc}")
     try:
-        tokens = json.load(open(resolve(tokens_path), encoding="utf-8"))
-        raw_layouts = tokens.get("layouts") or []
-        allowed = {os.path.basename(str(x.get("part") or x.get("path") or x.get("name"))) if isinstance(x, dict) else os.path.basename(str(x))
-                   for x in raw_layouts}
-        if allowed:
-            for i, layout in enumerate(layouts_seen, 1):
-                if layout not in allowed:
-                    v.append(f"第{i}页使用非模板记录的 layout：{layout}")
-        m["template_layouts"] = len(allowed)
-    except (FileNotFoundError, json.JSONDecodeError):
-        v.append("缺可读的 design_tokens.json")
-
-    plan_path = r.get("adapt_plan") or artifacts.get("adapt_plan") or "adapt_plan.json"
+        tokens = json.load(open(resolve(result.get("design_tokens") or "design_tokens.json"), encoding="utf-8"))
+        layout_records = {x.get("part"): x for x in tokens.get("layouts") or []}
+        for i, slide in enumerate(slides, 1):
+            record = layout_records.get(slide["layout"])
+            if not record: v.append(f"第{i}页使用未记录 layout：{slide['layout']}")
+            elif not record.get("master_part") or not record.get("theme_part"): v.append(f"design_tokens 第{i}页缺 master/theme 映射")
+    except Exception as exc: v.append(f"design_tokens 不可读：{exc}"); layout_records = {}
+    try: plan = json.load(open(resolve(result.get("adapt_plan") or "adapt_plan.json"), encoding="utf-8"))
+    except Exception as exc:
+        print(json.dumps({"metrics": m, "violations": v + [f"adapt_plan 不可读：{exc}"]}, ensure_ascii=False, indent=2)); return 1
+    records = validate_sources(plan, v); planned = plan.get("slides") or plan.get("pages") or []
+    if len(planned) != len(slides): v.append("adapt_plan 页数与 pptx 不一致")
+    required = [str(x).lower() for x in plan.get("required_page_types") or []]
+    roles = [str(p.get("page_type") or p.get("role") or "").lower() for p in planned]
+    for role in required:
+        if role not in roles: v.append(f"缺必需页型 {role}")
+    template = plan.get("template")
+    if template and os.path.isfile(template):
+        before, after = template_parts(template), template_parts(resolve(pptx))
+        for part, digest in before.items():
+            if after.get(part) != digest: v.append(f"模板核心 part 被改变或缺失：{part}")
+    else: v.append("源模板不可读")
+    for i, page in enumerate(planned, 1):
+        if i > len(slides): continue
+        slide = slides[i - 1]
+        if page.get("layout_part") and slide["layout"] != page["layout_part"]: v.append(f"第{i}页未使用计划版式：{slide['layout']} != {page['layout_part']}")
+        refs = page_refs(page)
+        if not refs: v.append(f"第{i}页缺证据")
+        for ref in refs:
+            if ref not in records: v.append(f"第{i}页证据引用无法解析：{ref}")
+        for value in page.get("expected_values") or []:
+            if norm(value_text(value)) not in norm(slide["text"]): v.append(f"第{i}页缺关键值：{value_text(value)}")
+        if page.get("notes") and norm(page["notes"]) not in norm(slide["notes"]): v.append(f"第{i}页计划备注未进入实际备注")
+        for image in page.get("images") or []:
+            ref = image.get("evidence_ref"); expected = image.get("sha256") or (records.get(ref) or {}).get("asset_sha256")
+            if ref not in records: v.append(f"第{i}页图片证据无法解析：{ref}")
+            if expected:
+                if not image.get("file") or not os.path.isfile(image["file"]) or sha256(image["file"]) != expected: v.append(f"第{i}页源图片哈希与证据不符")
+                if expected not in [x["sha256"] for x in slide["images"]]: v.append(f"第{i}页未嵌入证据图片")
     try:
-        plan = json.load(open(resolve(plan_path), encoding="utf-8"))
-        template = plan.get("template")
-        if template and os.path.exists(template):
-            before_parts = package_parts(template); after_parts = package_parts(resolve(pptx))
-            for part, digest in before_parts.items():
-                if after_parts.get(part) != digest:
-                    v.append(f"模板核心 part 被改变或缺失：{part}")
-        else:
-            v.append("adapt_plan 的源模板不可读")
-        planned = plan.get("slides") or plan.get("pages") or []
-        if len(planned) != len(slide_names):
-            v.append("adapt_plan 页数与 pptx 不一致")
-        for i, page in enumerate(planned, 1):
-            if i <= len(layouts_seen) and page.get("layout_part") and layouts_seen[i - 1] != page["layout_part"]:
-                v.append(f"第{i}页未使用计划版式：{layouts_seen[i - 1]} != {page['layout_part']}")
-            if i <= len(slide_texts):
-                for value in page.get("expected_values") or []:
-                    if str(value) not in slide_texts[i - 1]:
-                        v.append(f"第{i}页缺关键值：{value}")
-    except (FileNotFoundError, json.JSONDecodeError) as exc:
-        v.append(f"缺可读的 adapt_plan.json：{exc}")
-
-    report_path = r.get("format_report") or artifacts.get("format_report") or "format_report.json"
-    try:
-        report = json.load(open(resolve(report_path), encoding="utf-8"))
-        actual_pptx_hash = hashlib.sha256(open(resolve(pptx), "rb").read()).hexdigest()
-        if report.get("output_sha256") != actual_pptx_hash:
-            v.append("format_report 与当前 pptx 哈希不一致")
-        rp = report.get("pages") or report.get("slides") or []
-        if isinstance(rp, dict):
-            rp = list(rp.values())
-        if len(rp) != len(slide_names):
-            v.append(f"format_report 页数 {len(rp)} 与 pptx 页数 {len(slide_names)} 不一致")
-        for i, page in enumerate(rp, 1):
-            if not page.get("layout"):
-                v.append(f"format_report 第{i}页缺 layout")
-            if not (page.get("fonts") or page.get("font") or page.get("theme_font")):
-                v.append(f"format_report 第{i}页缺字体记录")
-            if not (page.get("page_type") or page.get("role")):
-                v.append(f"format_report 第{i}页缺页类型")
+        report = json.load(open(resolve(result.get("format_report") or "format_report.json"), encoding="utf-8"))
+        if report.get("output_sha256") != actual_pptx_hash: v.append("format_report 与当前 pptx 哈希不一致")
+        if report.get("status") != "passed": v.append(f"全册格式审计未通过：{report.get('status')}")
+        rp = report.get("pages") or []
+        if len(rp) != len(slides): v.append("format_report 页数与 pptx 不一致")
+        if report.get("batch_inconsistencies"): v.append("存在未处置的批量一致性偏差")
+        risks = report.get("risk_counts") or {}
+        if any(int(x or 0) for x in risks.values()): v.append(f"格式风险未清零：{risks}")
         m["format_report_pages"] = len(rp)
-    except (FileNotFoundError, json.JSONDecodeError):
-        v.append("缺可读的 format_report.json")
-
-    render_path = r.get("render_audit") or artifacts.get("render_audit") or "render_audit.json"
+    except Exception as exc: v.append(f"format_report 不可读：{exc}")
     try:
-        render_report = json.load(open(resolve(render_path), encoding="utf-8"))
-        if complete and render_report.get("status") != "verified":
-            v.append(f"complete 但渲染状态为 {render_report.get('status')}")
-        if render_report.get("missing_text"):
-            v.append("渲染回读存在缺失文本")
-    except (FileNotFoundError, json.JSONDecodeError):
-        v.append("缺可读的 render_audit.json")
-    export = r.get("export") or r.get("pdf") or artifacts.get("pdf")
-    if complete and not export:
-        v.append("complete 但缺导出件")
-    elif export and not os.path.exists(resolve(export)):
-        v.append(f"导出件不存在：{export}")
-    elif export and str(export).lower().endswith(".pdf"):
+        render = json.load(open(resolve(result.get("render_audit") or "render_audit.json"), encoding="utf-8"))
+        if render.get("status") != "verified": v.append(f"真实渲染未通过：{render.get('status')}")
+        if render.get("pptx_sha256") != actual_pptx_hash: v.append("渲染记录与当前 PPT 哈希不一致（旧渲染）")
+        if render.get("missing_text"): v.append("渲染回读存在缺失文本")
+        previews = render.get("previews") or []
+        if len(previews) != len(slides): v.append("逐页预览数量与 PPT 页数不一致")
+        for item in previews:
+            path = item.get("file")
+            if not path or not os.path.isfile(resolve(path)) or item.get("sha256") != sha256(resolve(path)): v.append(f"第{item.get('slide')}页预览缺失或哈希不符")
+        m["previews"] = len(previews)
+    except Exception as exc: v.append(f"render_audit 不可读：{exc}")
+    export = result.get("export") or (result.get("artifacts") or {}).get("pdf")
+    if not export or not os.path.isfile(resolve(export)): v.append("真实导出 PDF 缺失")
+    else:
         try:
-            count = len(pdf_pages(resolve(export)))
-            if count != len(slide_names):
-                v.append(f"导出 PDF 页数 {count} 与 pptx 页数 {len(slide_names)} 不一致")
-        except Exception as exc:
-            v.append(f"PDF 不可读：{exc}")
-    m["violation_count"] = len(v)
-    print(json.dumps({"metrics": m, "info": info, "violations": v[:20]}, ensure_ascii=False, indent=2))
-    sys.exit(0 if not v else 1)
+            if len(source_pages(resolve(export))) != len(slides): v.append("导出 PDF 页数与 pptx 不一致")
+            if render.get("pdf_sha256") != sha256(resolve(export)): v.append("PDF 哈希与 render_audit 不一致")
+        except Exception as exc: v.append(f"PDF 不可读：{exc}")
+    if (result.get("visual_review") or {}).get("status") != "passed": v.append("逐页视觉检查未通过（visual_review.status 应为 passed）")
+    if result.get("case_status") == "complete" and result.get("technical_status") != "passed": v.append("complete 但 technical_status 未通过")
+    m["violation_count"] = len(v); print(json.dumps({"metrics": m, "violations": v[:30]}, ensure_ascii=False, indent=2)); return 0 if not v else 1
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == "__main__": sys.exit(main())
